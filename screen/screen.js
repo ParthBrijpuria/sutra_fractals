@@ -66,7 +66,7 @@ async function look() {
 }
 async function choose(n) {
   name = n; last = 0; canopy = null; record = []; from = null
-  setMode(null); show(null); refused(null)
+  setMode(null); field.value = ""; show(null); refused(null)
   history.replaceState(null, "", n ? "#" + encodeURIComponent(n) : location.pathname)
   $("#which span").textContent = n || "Canopy"
   for (const s of ["#ask", "#now", "#left", "nav"]) $(s).hidden = !n
@@ -81,6 +81,7 @@ function current() {
   const all = Object.entries(canopy.promises)
   return all.find(([, p]) => isOpen(p) && !p.worked_out.waits_for_its_turn) || all.at(-1) || []
 }
+const offered = p => isOpen(p) && p.worked_out.turn === "to" && p.worked_out.answer?.answer === "part" ? p.worked_out.answer.will_be_true : null
 const needsMe = p => isOpen(p) && p.to === ME && (p.worked_out.turn === "to" || !!p.worked_out.stuck)
 function standing(p) {
   const w = p.worked_out, a = w.answer?.answer
@@ -93,9 +94,9 @@ function standing(p) {
   return (w.standing === "asked" || !canopy.worked_out.awake && !w.answer ? "Thinks about it" : "At work") + again
 }
 function actions(id, p) { // [label, what it does, is it the main one]
-  const w = p.worked_out, a = w.answer, out = []
+  const w = p.worked_out, a = w.answer, offer = offered(p), out = []
   if (!isOpen(p) || p.to !== ME) return out
-  const less = ["Ask for less", () => setMode({ label: "Instead of the present ask", hint: "What is enough?", text: p.will_be_true, send: t => act("/ask", { of: name, will_be_true: t, replaces: +id }) })]
+  const less = ["Ask for less", () => setMode({ label: "Instead of the present ask", hint: "What is enough?", text: offer || p.will_be_true, send: t => act("/ask", { of: name, will_be_true: t, replaces: +id }) })]
   const give = main => {
     const needs = w.turn === "to" && a?.needs || []
     for (const n of needs) handle(n.resource) === INTELLIGENCE && n.how_much
@@ -106,7 +107,10 @@ function actions(id, p) { // [label, what it does, is it the main one]
   if (w.waits_for_its_turn) ;
   else if (w.stuck) { const failed = w.stuck.includes("failed"); give(!failed); if (failed) out.push(["Go on", () => reply(+id, "go on"), true]); out.push(less) }
   else if (w.standing === "handed over") out.push(["Accept", () => reply(+id, "accept"), true], ["Send back", () => setMode({ label: "Send it back", hint: "What has to change?", send: t => reply(+id, "send back", t) })])
-  else if (w.turn === "to") { if (w.standing === "asked" && a?.answer === "part") out.push(["Yes, do that", () => reply(+id, "yes"), true]); give(!out.length); out.push(less) }
+  else if (w.turn === "to") { // what is agreed already isn't changed, it is replaced
+    if (offer) out.push(["Yes, do that", () => w.standing === "asked" ? reply(+id, "yes") : act("/ask", { of: name, will_be_true: offer, replaces: +id }), true])
+    give(!out.length); out.push(less)
+  }
   out.push(["End it", () => reply(+id, "end")])
   return out.sort((x, y) => !!y[2] - !!x[2])
 }
@@ -123,14 +127,15 @@ function draw() {
   const said = p ? `${standing(p)}: ${cut(p.will_be_true, 120)}` : ""; if ($("#said").textContent !== said) $("#said").textContent = said // read aloud only when it changes
   if (!p) n.replaceChildren(h("h1", {}, "Nothing promised yet"))
   else {
-    const offer = isOpen(p) && w.turn === "to" && w.answer?.answer === "part" ? w.answer.will_be_true : null, title = offer || p.will_be_true
+    const offer = offered(p), title = offer || p.will_be_true
     const doing = canopy.worked_out.awake === +id && record.findLast(r => r.what === "step" && r.promise === +id && r.id > record.findLast(q => q.what === "woke").id)
-    const text = w.stuck || (w.standing === "handed over" || w.closed_as === "done" ? w.handover?.words : isOpen(p) && w.turn === "from" ? doing?.words : w.answer?.words)
+    const text = w.stuck || (w.standing === "handed over" || w.closed_as === "done" ? w.handover?.words : isOpen(p) && w.turn === "from" ? doing?.words
+      : isOpen(p) || w.closed_as === "answered with no" || w.closed_as === "failed" && w.answer?.answer !== "yes" ? w.answer?.words : null) // an old yes says nothing about how it ended
     const made = (w.standing === "handed over" || w.closed_as === "done") && w.handover ? works(w.handover.made) : []
     n.replaceChildren(h("div.about", { tabindex: -1 }, [
       h("p" + (needsMe(p) ? ".amber" : isOpen(p) ? ".blue" : ".soft"), {}, standing(p), h("span", { id: "clock" })),
       h("h1" + (title.length > 150 ? ".long" : title.length > 60 ? ".mid" : ""), {}, h("button.title", { type: "button", onclick: () => show(["promise", +id]) }, h("span", {}, title))),
-      offer && h("p.dim.words", {}, "You asked: " + p.will_be_true),
+      offer && h("p.dim.words", {}, (w.standing === "asked" ? "You asked: " : "It promised: ") + p.will_be_true),
       text && h("p.words", {}, text),
       made.slice(0, 3), made.length > 3 && h("button.link", { type: "button", onclick: () => show(["promise", +id]) }, `and ${made.length - 3} more`)]), buttons(id, p) || "")
   }
@@ -255,9 +260,12 @@ function panel(fresh) {
 
 /* ---------- what the person does ---------- */
 const field = $("#ask textarea")
+let draft = "" // a half-typed ask, while the field is used for something else
 function setMode(m) {
+  if (m && !mode) draft = field.value
+  const back = mode && !m ? draft : ""
   mode = m; $("#mode").hidden = !m; $("#mode span").textContent = m?.label || ""
-  field.value = m?.text || ""; field.placeholder = m?.hint || "Ask for the next thing"; field.ariaLabel = m?.hint || "Ask"
+  field.value = m ? m.text || "" : back; field.placeholder = m?.hint || "Ask for the next thing"; field.ariaLabel = m?.hint || "Ask"
   if (m) { field.focus(); field.select() }
 }
 $("#mode button").onclick = () => setMode(null)

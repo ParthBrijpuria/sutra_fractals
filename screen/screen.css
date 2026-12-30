@@ -40,7 +40,7 @@ nav { display: flex; gap: .2rem; margin-right: -.6rem } nav button { padding: .4
 label { display: grid; gap: .4rem; color: var(--soft) }
 :is(#start, dialog) :is(input:not([type=radio]), textarea, select) { width: 100%; padding: .65rem .8rem; border: 1px solid #333; border-radius: .55rem; background: #0a0a0a; color: var(--text); resize: vertical }
 
-footer { position: fixed; inset: auto calc(1.7rem + var(--side)) 1.7rem 1.7rem; display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 28rem) minmax(0, 1fr); gap: 2rem; align-items: end; pointer-events: none } footer > * { pointer-events: auto }
+footer { position: fixed; inset: auto calc(1.7rem + var(--side)) 1.7rem 1.7rem; display: grid; grid-template-columns: minmax(0, 1fr) min(28rem, 30vw) minmax(0, 1fr); gap: 2rem; align-items: end; pointer-events: none } footer > * { pointer-events: auto }
 #now { max-width: 25.5rem; max-height: 46vh; display: flex; flex-direction: column; gap: .95rem } .about { overflow: auto; display: grid; grid: auto-flow max-content / minmax(0, 1fr); gap: .55rem; justify-items: start; padding: 3px; margin: -3px }
 #now .title { font: inherit; letter-spacing: inherit; text-align: inherit } #now .title span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden } #now h1.mid { font-size: 1.45rem; line-height: 1.2 } #now h1.long { font-size: 1.12rem; line-height: 1.35; letter-spacing: -.01em }
 #now .words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; color: var(--soft) }
@@ -66,4 +66,5 @@ footer { position: fixed; inset: auto calc(1.7rem + var(--side)) 1.7rem 1.7rem; 
 dialog { margin: auto; width: 25rem; padding: 1.6rem; border: 1px solid var(--line); border-radius: 1.1rem; background: #0a0a0a; color: inherit } dialog::backdrop { background: #000a }
 dialog form { display: grid; gap: 1.1rem } dialog fieldset { display: flex; padding: 3px; border: 1px solid var(--line); border-radius: .7rem } dialog fieldset label { flex: 1; text-align: center; cursor: pointer } dialog fieldset input { position: absolute; opacity: 0 } dialog fieldset span { padding: .4rem; border-radius: .5rem } dialog :checked + span { background: #242424; color: #fff } dialog :focus-visible + span { outline: 2px solid var(--blue) }
 #tip { position: fixed; z-index: 4; pointer-events: none; max-width: 20rem; padding: .5rem .8rem; border: 1px solid #2e2e2e; border-radius: .65rem; background: #0c0c0c; font-size: .93rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden }
+@media (max-height: 860px) { #now { max-height: 52vh } #now .title span, #now .words { -webkit-line-clamp: 2 } #now h1:not(.long) .title span { -webkit-line-clamp: 3 } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important } }
