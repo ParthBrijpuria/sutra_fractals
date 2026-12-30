@@ -270,13 +270,6 @@ class Canopies:
     def look(self, canopy):
         return work_out(canopy, self.rows(canopy))
 
-    def recent(self):
-        """The canopies in which something happened last. It reads the end of the record, however many canopies there are."""
-        with self.lock:
-            found = self.db.execute("select canopy, max(id) m from (select canopy, id from record order by id desc limit 2000) "
-                                    "group by canopy order by m desc limit 20")
-            return [c for c, _ in found]
-
     def list(self, by, has="", most=50):
         """Name and state of the canopies whose name has these letters: those that wait for `by` first, then those that work; the latest first."""
         with self.lock:

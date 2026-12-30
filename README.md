@@ -37,7 +37,6 @@ Every request carries the header `X-Door: 1`. A refusal has a status of 400 or m
 
 | Request | What |
 |---|---|
-| `GET /canopies` | names of the canopies in which something happened last, 20 at most |
 | `GET /list?for=Person&has=tide&most=50` | `{canopies: [{name, state}], more}`: the canopies whose name contains `has` (empty: all). `state` is `waits` (for the side named in `for`: its turn, or the promise is stuck), `works` (an agent is awake) or `sleeps`; in this order, in each the one in which something happened last first. `more`: there are more than `most` |
 | `GET /canopy?name=N&since=ID` | `null` if nothing happened after entry `ID`; else `{canopy, last, record}`. `last` is the next `since`; `record` holds only the new entries. Ask about once a second |
 | `GET /files/N/path` | a file of the canopy, shown as a stranger's page (it can't use the door). Needs no header |

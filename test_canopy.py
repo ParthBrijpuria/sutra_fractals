@@ -301,7 +301,7 @@ class Record(Case):
                 i = c.ask("Person", name, "Write a text.")
                 self.settled(c, name)
                 c.reply("Person", name, i, "accept")
-                c.recent()
+                c.list("Person")
                 took.append(time.perf_counter() - t)
             return statistics.median(took) * 1000
 
