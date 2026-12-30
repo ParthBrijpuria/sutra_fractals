@@ -233,32 +233,49 @@ function stage() {
 }
 
 /* ---------- the panel: everything, one click away ---------- */
-function show(what) {
-  const back = document.activeElement
-  if (what && !side) show.back = back
+let trail = [] // the views of the panel before this one, each with how far it was scrolled
+function goBack() { const [to, down] = trail.pop() || [null, 0]; show(to, true); $("#side").scrollTop = down }
+function show(what, back) {
+  if (!what) trail = []; else if (side && !back && side.join() !== what.join()) trail.push([side, $("#side").scrollTop])
+  if (what && !side) show.back = document.activeElement
   side = what; document.body.classList.toggle("side", !!what); $("#side").hidden = !what
   for (const b of document.querySelectorAll("#parts button")) b.ariaPressed = b.dataset.show === what?.[0]
   if (canopy) { draw(); panel(true) }
   if (what) { $("#side").scrollTop = 0; $("#side").focus({ preventScroll: true }) } else if (show.back?.isConnected) { show.back.focus(); show.back = null }
 }
+const SIGNS = {
+  back: "M19 12H5M11 6l-6 6 6 6", open: "M10 5H5v14h14v-5M13 5h6v6M19 5l-9 9", add: "M12 5v14M5 12h14",
+  Intelligence: "M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2Z", Files: "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z", Web: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M3.5 12h17M12 3c2.6 2.6 3.7 5.7 3.7 9s-1.1 6.4-3.7 9c-2.6-2.6-3.7-5.7-3.7-9s1.1-6.4 3.7-9", Record: "M6 4h12v16H6ZM9.5 9h5M9.5 12.5h5M9.5 16h2.5",
+  made: "M12 4l8 8-8 8-8-8Z", given: "M4 8l8-4 8 4v8l-8 4-8-4ZM4 8l8 4 8-4M12 12v8" }
+const sign = (n, r) => h("svg.sign", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: r?.worked_out.made_by ? SIGNS.made : Object.hasOwn(SIGNS, n) && (!r || /^[A-Z]/.test(n)) ? SIGNS[n] : SIGNS.given }))
+function purse(r) { // what is left of the intelligence; the lighter part of the bar is held for a promise
+  const l = r.worked_out, all = r.how_much || 1, part = n => `width:${Math.max(0, Math.min(100, n / all * 100))}%`
+  return h("div.purse", {}, h("div", {}, sign(INTELLIGENCE), h("span", {}, INTELLIGENCE), h("button", { type: "button", onclick: () => openGive() }, "Give more")), h("p", {}, h("b", {}, usd(r.how_much - l.used)), ` left of ${usd(r.how_much)}`),
+    h("div.bar", { "aria-hidden": "true" }, h("i", { style: part(l.free) }), h("i.held", { style: part(l.held) })), h("small", {}, `${usd(l.used)} used` + (l.held > .005 ? `, ${usd(l.held)} held for a promise` : "")))
+}
 const entry = r => h("li" + (["step", "woke", "slept"].includes(r.what) ? ".step" : ""), {}, h("small.dim", {}, `${new Date(r.at * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "medium" })}, ${who(r.by)}`), r.words)
 function panel(fresh) {
   if (!side) return
   const e = $("#side"), [kind, key] = side, at = e.scrollTop, focus = e.contains(document.activeElement) ? document.activeElement.textContent : null
-  const top = t => h("div.top", {}, h("span.soft", {}, t), h("button", { type: "button", onclick: () => show(null) }, "Close"))
+  const top = (t, title = true) => [h("button.back", { type: "button", onclick: goBack }, sign("back"), "Back"), title ? h("h2", {}, t) : h("span.off", {}, t)]
   const facts = rows => h("dl", {}, rows.filter(r => r && r[1] != null && r[1] !== "" && r[1].length !== 0).map(([t, d]) => h("div", {}, h("dt", {}, t), h("dd", {}, d))))
   const link = (t, to) => h("button.link", { type: "button", onclick: () => show(to) }, t)
   const list = (rows, none) => rows.length ? h("ul", {}, rows) : h("p.dim", {}, none)
   let kids
   if (kind === "record") {
     if (!fresh && e.querySelector("ol")?.dataset.of === name) { const o = e.querySelector("ol"), n = +o.dataset.last; o.prepend(...record.filter(r => r.id > n).reverse().map(entry)); o.dataset.last = last; return }
-    kids = [top("Record, newest first"), h("ol", { "data-last": last, "data-of": name }, record.toReversed().map(entry))]
-  } else if (kind === "promises") kids = [top("Promises, newest first"), list(Object.entries(canopy.promises).reverse().map(([i, p]) => h("li.who", {}, h("button", { type: "button", onclick: () => show(["promise", +i]) }, icon(i, p), h("b", {}, p.will_be_true), h("small." + tone(p), {}, standing(p))))), "Nothing promised yet.")]
-  else if (kind === "resources") kids = [top("Resources"), list(Object.values(canopy.resources).map(r => { const n = handle(r.what_it_is), l = r.worked_out
-    return h("li", {}, h("button", { type: "button", onclick: () => show(["resource", n]) }, h("b", {}, n), h("small", {}, r.how_much != null ? `${amount(n, r.how_much - l.used)} left of ${amount(n, r.how_much)}` : more(r.what_it_is) || "There"))) }), "Nothing here."), h("div.row", { style: "margin-top:1.4rem" }, h("button", { type: "button", onclick: () => openGive() }, "Give"))]
+    kids = [top("Record"), h("ol", { "data-last": last, "data-of": name }, record.toReversed().map(entry))]
+  } else if (kind === "promises") kids = [top("Promises"), list(Object.entries(canopy.promises).reverse().map(([i, p]) => h("li.who", {}, h("button", { type: "button", onclick: () => show(["promise", +i]) }, icon(i, p), h("b", {}, p.will_be_true), h("small." + tone(p), {}, standing(p))))), "Nothing promised yet.")]
+  else if (kind === "resources") {
+    const all = Object.values(canopy.resources), money = canopy.resources[INTELLIGENCE], made = all.filter(r => r.worked_out.made_by).reverse(), can = all.filter(r => r !== money && !r.worked_out.made_by)
+    const row = r => { const n = handle(r.what_it_is), says = more(r.what_it_is); return h("li", {}, h("button.thing", { type: "button", onclick: () => show(["resource", n]) }, sign(n, r), h("b", {}, n), r.how_much != null && h("span.much", {}, `${amount(n, r.how_much - r.worked_out.used)} left`), says && h("small", {}, says)),
+      r.worked_out.file && h("a.open", { href: fileURL(n), target: "_blank", rel: "noopener", "aria-label": `Open ${n}`, title: "Open" }, sign("open"))) }
+    kids = [top("Resources"), money && purse(money), can.length && [h("h3", {}, "It can use"), h("ul", {}, can.map(row))], made.length && [h("h3", {}, "It made"), h("ul", {}, made.map(row))],
+      h("button.add", { type: "button", onclick: () => openGive({ resource: "" }) }, sign("add"), "Give it something else")]
+  }
   else if (kind === "promise") {
     const p = canopy.promises[key], w = p.worked_out, a = w.answer, d = w.handover, ask = record.find(r => r.id === key)
-    kids = [top("Promise"), h("div.who", {}, icon(key, p), h("h2.words", {}, p.will_be_true)), facts([
+    kids = [top("Promise", false), h("div.who", {}, icon(key, p), h("h2.words", {}, p.will_be_true)), facts([
       ["Now", standing(p) + (w.stuck ? `. ${w.stuck}` : "")], ["Asked", ask && ask.words !== "Asked: " + p.will_be_true ? ask.words.replace("Asked: ", "") : null], ["Who to whom", `${p.from} to ${p.to === ME ? "you" : p.to}`],
       ["Rests on", p.rests_on.map(r => h("div", {}, link(r.resource, ["resource", r.resource]), r.how_much ? ` ${amount(r.resource, r.how_much)}` + (isOpen(p) ? `, ${amount(r.resource, w.holds[r.resource] ?? 0)} of it left` : "") : ""))],
       a && ["Answer", a.words], a?.answer === "part" && a.will_be_true !== p.will_be_true && ["Offers", a.will_be_true], a?.needs?.length && ["Needs", uses(a.needs)],
@@ -266,13 +283,13 @@ function panel(fresh) {
       buttons(key, p), h("p.dim", { style: "margin:1.6rem 0 .6rem" }, "What happened"), h("ol", {}, record.filter(r => r.promise === key).reverse().map(entry))]
   } else {
     const r = canopy.resources[key], l = r?.worked_out, by = l?.made_by && canopy.promises[l.made_by]
-    kids = !r ? [top("Resource"), h("p", {}, `${key} is not there any more.`)] : [top("Resource"), h("h2.words", {}, key), facts([
+    kids = !r ? [top("Resource", false), h("p", {}, `${key} is not there any more.`)] : [top("Resource", false), h("div.who", {}, sign(key, r), h("h2.words", {}, key)), r === canopy.resources[INTELLIGENCE] && purse(r), facts([
       ["What it is", more(r.what_it_is)], ["Belongs to", r.owner], ["When it is used, it", { copied: "stays as it is (copied)", "comes back": "comes back", "used up": "is used up" }[r.use_counts]],
-      r.how_much != null && ["How much", `${amount(key, r.how_much)} given, ${amount(key, l.used)} used, ${amount(key, l.held)} held, ${amount(key, Math.max(0, l.free))} free`],
+      r.how_much != null && key !== INTELLIGENCE && ["How much", `${amount(key, r.how_much)} given, ${amount(key, l.used)} used, ${amount(key, l.held)} held, ${amount(key, Math.max(0, l.free))} free`],
       by && ["Made for", link(cut(by.will_be_true, 160), ["promise", +l.made_by])]]),
-      h("div.row", {}, r.how_much != null && h("button", { type: "button", onclick: () => openGive({ resource: r.what_it_is, use_counts: r.use_counts }) }, "Give more")), l.file && works([r.what_it_is])]
+      h("div.row", {}, l.file && h("a.main", { href: fileURL(key), target: "_blank", rel: "noopener" }, sign("open"), "Open"), r.how_much != null && key !== INTELLIGENCE && h("button", { type: "button", onclick: () => openGive({ resource: r.what_it_is, use_counts: r.use_counts }) }, "Give more"))]
   }
-  e.replaceChildren(...kids.flat().filter(Boolean)); e.scrollTop = fresh ? 0 : at
+  e.replaceChildren(...kids.flat(Infinity).filter(Boolean)); e.scrollTop = fresh ? 0 : at
   if (focus && !fresh) [...e.querySelectorAll("button, a")].find(b => b.textContent === focus)?.focus()
 }
 
