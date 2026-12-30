@@ -19,10 +19,10 @@
 <p id="lost" role="status" hidden>The program doesn't answer. Trying again…</p>
 
 <form id="start" hidden>
-  <h1>Start a canopy</h1>
-  <label>Name <input name="name" maxlength="60" required autocomplete="off"></label>
-  <label>Intelligence, in dollars <input name="how_much" type="number" min="0.02" step="any" value="2" required></label>
-  <div class="row"><button class="main">Start</button><button type="button" id="back">Back</button></div>
+  <label class="first"><span>What should it do first?</span><textarea name="first" rows="3" placeholder="A one-page website for a small coffee shop"></textarea></label>
+  <div class="two"><label>Name <input name="name" maxlength="60" required autocomplete="off"></label>
+  <label>Intelligence, $ <input name="how_much" type="number" min="0.02" step="any" value="2" required></label></div>
+  <div class="row"><button class="main">Start the canopy</button><button type="button" id="back">Back</button></div>
 </form>
 
 <footer>

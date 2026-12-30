@@ -76,7 +76,7 @@ async function choose(n) {
   $("#start").hidden = !!n; document.title = n || "Canopy"
   stage()
   if (n) await look()
-  else { const first = await latest().catch(() => null); $("#back").hidden = !first; $("#back").onclick = () => choose(first); $("#start [name=name]").focus() }
+  else { const first = await latest().catch(() => null); $("#back").hidden = !first; $("#back").onclick = () => choose(first); $("#start textarea").focus() }
 }
 
 /* ---------- what a promise means for the person ---------- */
@@ -291,10 +291,34 @@ $("#ask").onsubmit = async e => {
   e.preventDefault(); const text = field.value.trim(); if (!text) return field.focus()
   if (await (mode ? mode.send(text) : act("/ask", { of: name, will_be_true: text }))) setMode(null) // the words stay if the door says no
 }
-field.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#ask").requestSubmit() } }
-$("#start").onsubmit = async e => {
-  e.preventDefault(); const f = e.target, n = f.name.value.trim(), told = t => { f.querySelector(".refused")?.remove(); t && f.append(h("p.refused", { role: "alert" }, t)) }
-  if (await act("/start", { name: n, how_much: +f.how_much.value }, told)) { f.name.value = ""; await choose(n); field.focus() }
+const sends = form => e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit() } }
+field.onkeydown = sends($("#ask"))
+
+const sf = $("#start"), first = sf.elements.first, called = sf.elements.name
+let named = false // the person chose the name; until then it follows the first ask
+function short(ask) { // a name from the first words: no list marks, no small word at the end
+  const all = ask.replace(/^(\s|\d+[.)]\s|[-*#>`"'])+/, "").split("\n")[0].replace(/[`"*]/g, "").split(/\s+/).slice(0, 5)
+  while (all.length > 1 && /^(\W*|an?|the|for|of|in|on|to|with|and|or|that|about|from|my|your)$/i.test(all.at(-1))) all.pop()
+  return [...all.join(" ")].slice(0, 40).join("").replace(/[\s.,:;!?-]+$/, "")
+}
+const callIt = () => { if (!named) called.value = first.value.trim() && (short(first.value) || "Canopy") }
+first.oninput = callIt; first.onkeydown = sends(sf)
+called.oninput = () => { named = !!called.value.trim() }; called.onchange = callIt
+sf.onsubmit = async e => {
+  e.preventDefault(); if (sf.ariaBusy === "true") return
+  sf.ariaBusy = "true"
+  const ask = first.value.trim(), told = t => { sf.querySelector(".refused")?.remove(); t && sf.append(h("p.refused", { role: "alert" }, t)) }
+  try {
+    let n = called.value.trim()
+    if (!named) { // a name that nobody chose must not stop the start: the next free one
+      const has = new Set((await theList(n, 1000)).canopies.map(c => c.name.toLowerCase())), base = n // shortcut: with more than 1,000 such names the door may still say no
+      for (let i = 2; has.has(n.toLowerCase()); i++) n = `${base} ${i}`
+    }
+    if (!await act("/start", { name: n, how_much: +sf.elements.how_much.value }, told)) return
+    first.value = called.value = ""; named = false
+    await choose(n); field.focus()
+    if (ask && !await act("/ask", { of: n, will_be_true: ask }) && name === n) field.value = ask // the words stay
+  } catch (e) { if (!(e instanceof No)) throw e; told(e.message) } finally { sf.ariaBusy = "false" }
 }
 
 const give = $("#give"), gf = give.querySelector("form"), g = n => gf.elements[n]
@@ -342,7 +366,7 @@ function list(rows, more, has) {
   list.now = now; $("#find").hidden = !has && !more && rows.length < 9
   box.replaceChildren(...[["waits", "Wait for you"], ["works", "At work"], ["sleeps", "Asleep"]].flatMap(([state, title]) => {
     const some = rows.filter(r => r.state === state)
-    return some.length ? [h("h2." + state, {}, title), h("ul", {}, some.map(r => h("li", {}, h("button." + state, { type: "button", title: r.name, style: `--own:${colour(r.name)}`, "aria-current": r.name === name && "true", onclick: () => r.name !== name && choose(r.name) }, h("span", {}, r.name)))))] : []
+    return some.length ? [h("h2." + state, {}, title), h("ul", {}, some.map(r => h("li", {}, h("button." + state, { type: "button", title: r.name, "aria-current": r.name === name && "true", onclick: () => r.name !== name && choose(r.name) }, h("span", {}, r.name)))))] : []
   }), more ? h("button", { type: "button", onclick: () => { most += 50; lookAtAll().catch(() => {}) } }, "Show more") : "", rows.length || !has ? "" : h("p.dim", {}, "No canopy has this in its name."))
   if (held) [...box.querySelectorAll("button")].find(b => b.textContent === held)?.focus()
 }

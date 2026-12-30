@@ -41,18 +41,20 @@ header { position: fixed; inset: 1.1rem calc(1.7rem + var(--side)) auto calc(1.7
 #parts { display: flex; gap: .2rem; margin-right: -.6rem } #parts button { padding: .4rem .6rem; color: var(--soft); transition: color .15s } #parts button:is(:hover, [aria-pressed=true]) { color: #fff }
 #list { position: fixed; inset: 0 auto 0 0; width: var(--list); display: none; flex-direction: column; padding: 1.1rem .7rem 0; border-right: 1px solid #1a1a1a; background: #050505 } .list #list { display: flex }
 #list > div { flex: 1; overflow: auto; margin: 0 -.7rem; padding: 0 .7rem 1.5rem }
-#list button { display: block; width: 100%; padding: .45rem .7rem; border-radius: .5rem; text-align: left; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap } #list button:hover { background: #121212; color: #fff } #list button[aria-current] { background: #1a1a1a; color: #fff } #list :focus-visible { outline-offset: -2px }
-#find { margin: .5rem .7rem 0; padding: .4rem .1rem; border-bottom: 1px solid #333; outline: 0; border-radius: 0 } #find:focus { border-color: var(--own) } #find::placeholder { color: var(--dim) } #list p { padding: .9rem .7rem }
+#list button { display: block; width: 100%; padding: .45rem .7rem; border-radius: .5rem; text-align: left; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap } #list button:hover { background: #121212; color: #fff } #list button[aria-current] { background: #1a1a1a; color: #fff } #list :focus-visible { outline-color: #cfcfcf; outline-offset: -2px }
+#find { margin: .5rem .7rem 0; padding: .4rem .1rem; border-bottom: 1px solid #333; outline: 0; border-radius: 0 } #find:focus { border-color: #8a8a8a } #find::placeholder { color: var(--dim) } #list p { padding: .9rem .7rem }
 #new::before { content: "+"; display: inline-block; width: 1.25rem }
-#list h2 { margin: 1.3rem .7rem .35rem; font-size: .87rem; font-weight: 400; letter-spacing: 0; color: var(--dim) } #list h2.waits { color: var(--waits) } #list h2.works { color: var(--works) } #list ul { list-style: none; padding: 0 }
+#list h2 { margin: 1.3rem .7rem .35rem; font-size: .87rem; font-weight: 400; letter-spacing: 0; color: var(--dim) } #list h2.waits { color: var(--text) } #list ul { list-style: none; padding: 0 }
 #list li button { display: flex; align-items: center; gap: .7rem } #list li span { overflow: hidden; text-overflow: ellipsis }
-#list li button::before { content: ""; flex: none; width: .95rem; height: .95rem; border-radius: 50%; border: 2px solid var(--own); background: color-mix(in srgb, var(--own) 30%, #000) } #list li .sleeps::before { background: none; opacity: .6 }
-#list li button:not(.sleeps)::after { content: ""; flex: none; width: .45rem; height: .45rem; margin-left: auto; border-radius: 50%; background: var(--waits) } #list li .works::after { background: var(--works) !important; animation: beat 2.4s ease-in-out infinite }
+#list li button:not(.sleeps)::after { content: ""; flex: none; width: .45rem; height: .45rem; margin-left: auto; border-radius: 50%; background: #fff } #list li .works::after { background: var(--dim) !important; animation: beat 2.4s ease-in-out infinite }
 #lost { position: fixed; top: 1.1rem; left: calc(50% + (var(--list) - var(--side)) / 2); translate: -50%; padding: .45rem 1rem; border: 1px solid #5c2340; border-radius: 9rem; background: #17070e; color: var(--waits); z-index: 3 }
 
 #start { position: fixed; left: calc(50% + var(--list) / 2); top: 44.5vh; translate: -50% -50%; width: 19rem; display: grid; gap: 1.1rem }
 label { display: grid; gap: .4rem; color: var(--soft) }
 :is(#start, dialog) :is(input:not([type=radio]), textarea, select) { width: 100%; padding: .65rem .8rem; border: 1px solid #333; border-radius: .55rem; background: #0a0a0a; color: var(--text); resize: vertical }
+
+#start .first span { margin-bottom: .4rem; font-size: 1.6rem; font-weight: 500; letter-spacing: -.03em; line-height: 1.15; color: var(--text) } #start .first textarea { min-height: 5rem; max-height: 7.5rem; field-sizing: content; resize: none }
+#start .two { display: grid; grid-template-columns: minmax(0, 1fr) 6.6rem; gap: .7rem }
 
 footer { position: fixed; inset: auto calc(1.7rem + var(--side)) 1.7rem calc(1.7rem + var(--list)); display: grid; grid-template-columns: minmax(0, 1fr) min(28rem, (100vw - var(--list) - var(--side)) * .3) minmax(0, 1fr); gap: 2rem; align-items: end; pointer-events: none } footer > * { pointer-events: auto; grid-row: 1 } #now { grid-column: 1 } #ask { grid-column: 2 } #left { grid-column: 3 }
 #now { max-width: 25.5rem; max-height: 46vh; display: flex; flex-direction: column; gap: .95rem } .about { overflow: auto; display: grid; grid: auto-flow max-content / minmax(0, 1fr); gap: .55rem; justify-items: start; padding: 3px; margin: -3px }
