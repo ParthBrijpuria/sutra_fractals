@@ -6,11 +6,11 @@ let last = 0         // the newest entry of its record that is here
 let canopy = null, record = []
 let mode = null      // what the field sends: null is a new ask, else {label, hint, send}
 let side = null      // what the panel shows: ["record"], ["promises"], ["resources"], ["promise", id] or ["resource", name]
-let from = null      // where the lit point was, so that it can move
+let from = null      // where the agent stood, so that it can walk
 
 /* ---------- small tools ---------- */
 // h("p.class", {attributes}, ...children): text is always text, never HTML
-const SVG = ["g", "circle", "path", "text", "defs", "linearGradient", "radialGradient", "stop"]
+const SVG = ["g", "circle", "path", "text", "svg"]
 function h(tag, attrs = {}, ...kids) {
   const [t, ...cls] = tag.split("."), e = SVG.includes(t) ? document.createElementNS("http://www.w3.org/2000/svg", t) : document.createElement(t)
   if (cls.length) e.setAttribute("class", cls.join(" "))
@@ -25,8 +25,22 @@ const amount = (what, n) => what === INTELLIGENCE ? usd(n) : String(+n.toFixed(3
 const uses = xs => xs.map(x => x.how_much ? `${x.resource} (${amount(x.resource, x.how_much)})` : x.resource).join(", ")
 const who = by => by === ME ? "You" : by
 const cut = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s
-// each canopy keeps one colour, worked out from its name; none of them is the colour of a state
-const colour = n => ["#a274ff", "#17c9d1", "#c6e52f", "#ff9142", "#e56bff", "#ffd23f"][[...n].reduce((sum, c) => (sum * 31 + c.codePointAt(0)) >>> 0, 7) % 6]
+// a new agent comes for every promise, so every promise has its own figure; the first one depends on the canopy
+const point = (r, i, n) => { const a = i / n * 2 * Math.PI; return [24 + r * Math.sin(a), 24 - r * Math.cos(a)] }
+const polygon = (n, r) => "M" + Array.from({ length: n }, (_, i) => point(r, i, n).join(" ")).join("L") + "Z"
+const petals = (n, far, r) => Array.from({ length: n }, (_, i) => { const [x, y] = point(far, i + .5, n); return `M${x - r} ${y}a${r} ${r} 0 1 1 ${2 * r} 0a${r} ${r} 0 1 1 ${-2 * r} 0` }).join("")
+const FIGURES = [ // [colour, outline in a box of 48, how far down the eyes are, how thick a round edge goes around it]
+  ["#ff4d8d", "M0 24a24 24 0 1 1 48 0a24 24 0 1 1-48 0"], ["#a66bff", "M14 8Q24-5 34 8Q43 20 47 33Q51 47 34 47H14Q-3 47 1 33Q5 20 14 8Z", 4], ["#5a90ff", "M24 0C44 0 48 4 48 24S44 48 24 48S0 44 0 24S4 0 24 0Z"],
+  ["#1fd8e8", "M24 4C38-7 55 10 44 24C55 38 38 55 24 44C10 55-7 38 4 24C-7 10 10-7 24 4Z"], ["#d4f03c", "M17 7H31A17 17 0 0 1 31 41H17A17 17 0 0 1 17 7Z"], ["#ffffff", "M0 33V26C0 12 10 2 24 2S48 12 48 26V33Q48 45 36 45H12Q0 45 0 33Z", 1],
+  ["#ff9a4d", polygon(6, 15.5), 0, 18], ["#ffd84d", petals(6, 14.8, 10) + polygon(6, 17)], ["#7cc9ff", "M24 3C36 14 43 24 43 31.7A19 14 0 0 1 5 31.7C5 24 12 14 24 3Z", 6, 5], ["#ff7466", "M5 36V31a19 19 0 0 1 38 0V36Z", 6, 10], ["#f08bff", polygon(4, 17), 0, 18], ["#c3b5fd", "M7 5L19 12H29L41 5V30A17 13 0 0 1 7 30Z", 2, 10]]
+const agentOf = id => FIGURES[([...name].reduce((sum, c) => (sum * 31 + c.codePointAt(0)) >>> 0, 7) + Object.keys(canopy.promises).indexOf(String(id)) + 1) % FIGURES.length]
+function figure(id, does, more = {}) { // does: "types", "reads", "waits", "sleeps" or "" (looks at you)
+  const [fill, d, low = 0, edge = 0] = agentOf(id)
+  const eye = side => h("g", { transform: `translate(${side * 8} 0)` }, h("g.eye" + (side < 0 ? ".l" : ".r"), more, does === "waits" ? h("circle", { r: 3.6, fill: "#0a0a0a" }) : h("path", { d: does === "sleeps" ? "M-4 1H4" : "M0-4.8V4.8", stroke: "#0a0a0a", "stroke-width": does === "sleeps" ? 3.6 : 5.25, "stroke-linecap": "round" })))
+  return h("g.agent" + (does && "." + does), {}, h("path.body", { d, fill, stroke: fill, "stroke-width": edge, "stroke-linejoin": "round" }), h("g", { transform: `translate(24 ${24 + low})` }, h("g.look", more, eye(-1), eye(1))))
+}
+const doing = p => !isOpen(p) ? "sleeps" : needsMe(p) ? "waits" : p.worked_out.standing === "asked" ? "reads" : canopy.worked_out.awake ? "types" : ""
+const icon = (id, p) => h("svg", { viewBox: "0 0 48 48", "aria-hidden": "true" }, figure(id, doing(p)))
 const isOpen = p => p.worked_out.standing !== "closed"
 const fileURL = file => "/files/" + [name, ...file.split("/")].map(encodeURIComponent).join("/")
 
@@ -71,7 +85,7 @@ async function choose(n) {
   name = n; last = 0; canopy = null; record = []; from = null
   setMode(null); field.value = ""; show(null); refused(null)
   history.replaceState(null, "", n ? "#" + encodeURIComponent(n) : location.pathname)
-  $("#which span").textContent = n || ""; document.body.style.setProperty("--own", colour(n || "")); lookAtAll().catch(() => {})
+  $("#which span").textContent = n || ""; lookAtAll().catch(() => {})
   for (const s of ["#ask", "#now", "#left", "#parts"]) $(s).hidden = !n
   $("#start").hidden = !!n; document.title = n || "Canopy"
   stage()
@@ -132,8 +146,8 @@ function draw() {
   if (!p) n.replaceChildren(h("h1", {}, "Nothing promised yet"))
   else {
     const offer = offered(p), title = offer || p.will_be_true
-    const doing = canopy.worked_out.awake === +id && record.findLast(r => r.what === "step" && r.promise === +id && r.id > record.findLast(q => q.what === "woke").id)
-    const text = w.stuck || (w.standing === "handed over" || w.closed_as === "done" ? w.handover?.words : isOpen(p) && w.turn === "from" ? doing?.words
+    const step = canopy.worked_out.awake === +id && record.findLast(r => r.what === "step" && r.promise === +id && r.id > record.findLast(q => q.what === "woke").id)
+    const text = w.stuck || (w.standing === "handed over" || w.closed_as === "done" ? w.handover?.words : isOpen(p) && w.turn === "from" ? step?.words
       : isOpen(p) || w.closed_as === "answered with no" || w.closed_as === "failed" && w.answer?.answer !== "yes" ? w.answer?.words : null) // an old yes says nothing about how it ended
     const made = (w.standing === "handed over" || w.closed_as === "done") && w.handover ? works(w.handover.made) : []
     n.replaceChildren(h("div.about", { tabindex: -1 }, [
@@ -154,20 +168,6 @@ function clock() {
   if (e) { const s = woke ? Math.max(0, Math.round(Date.now() / 1000 - woke.at)) : 0; e.textContent = woke && current()[0] == canopy.worked_out.awake ? `, ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "" }
 }
 
-/* The ground: a current that parts around the canopy, as water does around a stone. Light runs along it while the canopy works */
-function flow(x, y, R, L, W, H) {
-  const key = [x, y, R, W, H].join(); if (flow.key === key) return
-  flow.key = key
-  const a = R * 1.07, gap = H / 46, lines = []
-  for (let k = 0; k < 34; k++) for (const side of [-1, 1]) {
-    const s = (k + .35) * gap, d = [], end = Math.atan2(s, W * .56) // s: how far from the middle this line runs where nothing is in its way
-    const turns = Array.from({ length: 81 }, (_, i) => [Math.atan2(s, (1 - i / 40) * W * .56), end + (Math.PI - 2 * end) * i / 80]).flat().sort((a, b) => b - a) // close together far out and near the canopy
-    for (const t of turns) { const q = s / Math.sin(t) / 2, r = q + Math.sqrt(q * q + a * a); d.push(`${(x + r * Math.cos(t)).toFixed(1)} ${(y + side * r * Math.sin(t)).toFixed(1)}`) }
-    lines.push(h("path", { d: "M" + d.join("L") }));
-  }
-  $("#flow svg").replaceChildren(h("defs", {}, h("linearGradient", { id: "hue", gradientUnits: "userSpaceOnUse", x1: L, y1: 0, x2: L + W, y2: 0 }, ["one", "own", "two"].map((c, i) => h("stop", { offset: i / 2, "stop-color": `var(--${c})` })))), ...lines)
-}
-
 /* The canopy: every promise is a line, from the one who asks, through the canopy, back to the one who accepts */
 function stage() {
   const svg = $("#stage"), had = document.activeElement?.closest?.("#stage .hit")?.dataset.key, rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
@@ -177,28 +177,25 @@ function stage() {
   const now = performance.now(), sync = s => `animation-delay:-${now % (s * 1000)}ms` // drawing again must not restart the motion
   const curve = (a, b, c, d) => `M${a} ${b}C${(a + c) / 2} ${b} ${(a + c) / 2} ${d} ${c} ${d}`
   const path = (d, stroke, more = {}) => h("path", { d, fill: "none", stroke, "stroke-width": 1.2, ...more })
-  const names = [], all = [h("defs", {}, h("linearGradient", { id: "rim", x1: 0, y1: 0, x2: 0, y2: 1 }, h("stop", { offset: 0, "stop-color": "var(--own)" }), h("stop", { offset: 1, "stop-color": "color-mix(in srgb, var(--own) 38%, #050505)" })))]
-  const [id, p] = canopy ? current() : [], w = p?.worked_out, open = p && isOpen(p), mine = p && needsMe(p), awake = canopy?.worked_out.awake, C = mine ? "var(--waits)" : "var(--works)"
+  const names = [], all = []
+  const [id, p] = canopy ? current() : [], w = p?.worked_out, open = p && isOpen(p), mine = p && needsMe(p), awake = canopy?.worked_out.awake, C = "var(--waits)"
   const hit = (key, label, open, ...kids) => { const e = h("g.hit", { tabindex: 0, role: "button", "aria-label": label, "data-key": key, onclick: open, onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open() } } }, ...kids); e.dataset.tip = label; return e }
 
-  all[0].append(h("radialGradient", { id: "glow" }, h("stop", { offset: 0, "stop-color": C, "stop-opacity": .55 }), h("stop", { offset: 1, "stop-color": C, "stop-opacity": 0 })))
-  flow(x, y, R, L, W, H); $("#flow").classList.toggle("on", !!awake)
-  all.push(h("circle", { cx: x, cy: y, r: R, fill: "#000", stroke: "url(#rim)", "stroke-width": 2, "stroke-dasharray": canopy ? null : "3 7" }))
-  if (awake) all.push(h("g.turn", { style: `transform-origin:${x}px ${y}px;${sync(6)}` }, Array.from({ length: 48 }, (_, i) => { // an arc that fades out behind its tip
-    const a = i / 48 * 3.8, b = (i + 1.1) / 48 * 3.8, q = t => `${x + R * Math.cos(t)} ${y + R * Math.sin(t)}`; return path(`M${q(a)}A${R} ${R} 0 0 1 ${q(b)}`, C, { "stroke-width": 3.2, "stroke-opacity": (i / 48) ** 2 }) })))
+  all.push(h("circle", { cx: x, cy: y, r: R, fill: "none", stroke: "#303030", "stroke-width": 1.2, "stroke-dasharray": canopy ? null : "3 7" }))
 
   if (canopy) {
-    const kept = "color-mix(in srgb, var(--own) 55%, #0a0a0a)"
+    const kept = "#363636"
     const list = Object.entries(canopy.promises), waiting = list.filter(([, q]) => q.worked_out.waits_for_its_turn)
     const before = list.filter(([i, q]) => i !== id && !isOpen(q) && !q.worked_out.closed_as.startsWith("replaced")).reverse().slice(0, 10) // older ones are in the list of promises
     const step = Math.min(.17, .54 / Math.ceil(before.length / 2 || 1)) * R
     before.forEach(([i, q], k) => {
-      const Y = y + (k % 2 ? 1 : -1) * Math.ceil((k + 1) / 2) * step, done = q.worked_out.closed_as === "done", made = done ? q.worked_out.handover.made : [], size = Math.min(4, step * .3)
+      const Y = y + (k % 2 ? 1 : -1) * Math.ceil((k + 1) / 2) * step, done = q.worked_out.closed_as === "done", made = done ? q.worked_out.handover.made : [], size = Math.min(4, step * .3), small = Math.min(.72 * rem, step * .42), beside = x + small + 12
       all.push(hit("p" + i, `${standing(q)}: ${cut(q.will_be_true, 300)}`, () => show(["promise", +i]),
         path(curve(x - R, y, x, Y) + (done ? curve(x, Y, x + R, y) : ""), "transparent", { "stroke-width": Math.min(18, step * .9) }),
-        h("path.lit", { d: curve(x - R, y, x, Y), fill: "none", stroke: done ? kept : "#4a4a4a", "stroke-width": 1.1 }), done && h("path.lit", { d: curve(x, Y, x + R, y), fill: "none", stroke: kept, "stroke-width": 1.1 }),
-        done ? made.slice(0, 5).map((_, j) => h("path.gem", { d: `M${x + j * size * 3} ${Y - size * 1.4}l${size * 1.4} ${size * 1.4}l${-size * 1.4} ${size * 1.4}l${-size * 1.4} ${-size * 1.4}z`, fill: "var(--own)" })) : h("circle.lit", { cx: x, cy: Y, r: size, fill: "#0a0a0a", stroke: "#8a8a8a" })))
-      if (step > rem * 1.6) names.push(h("text", { x: x + (Math.min(5, made.length || 1) - 1) * size * 3 + 14, y: Y - 7, style: "text-anchor:start;font-size:.8rem;pointer-events:none" }, cut(done ? handle(made[0]) + (made.length > 1 ? ` +${made.length - 1}` : "") : standing(q), Math.floor(R * .62 / (rem * .45)))))
+        h("path.lit", { d: curve(x - R, y, x, Y), fill: "none", stroke: done ? kept : "#2c2c2c", "stroke-width": 1.1 }), done && h("path.lit", { d: curve(x, Y, x + R, y), fill: "none", stroke: kept, "stroke-width": 1.1 }),
+        h("circle", { cx: x, cy: Y, r: small * 1.25, fill: "#0a0a0a" }), h("g", { transform: `translate(${x - small} ${Y - small}) scale(${small / 24})` }, figure(i, "sleeps")), // the agent that did it
+        made.slice(0, 5).map((_, j) => h("path.gem", { d: `M${beside + j * size * 3} ${Y - size * 1.4}l${size * 1.4} ${size * 1.4}l${-size * 1.4} ${size * 1.4}l${-size * 1.4} ${-size * 1.4}z`, fill: "#d6d6d6" }))))
+      if (step > rem * 1.6) names.push(h("text", { x: beside + Math.min(5, made.length) * size * 3, y: Y - 7, style: "text-anchor:start;font-size:.8rem;pointer-events:none" }, cut(done ? handle(made[0]) + (made.length > 1 ? ` +${made.length - 1}` : "") : standing(q), Math.floor(R * .62 / (rem * .45)))))
     })
 
     all.push(...names)
@@ -208,24 +205,27 @@ function stage() {
     const spot = k => { const a = Math.PI / 2 + (places > 1 ? spread * (.5 - k / (places - 1)) : 0); return [x + R * .83 * Math.cos(a), y + R * .83 * Math.sin(a)] }
     const px = !p ? x : w.standing === "handed over" ? x + R : w.standing === "asked" && open ? x - R : x
     shown.forEach((r, k) => { const [X, Y] = spot(k), n = handle(r.what_it_is), on = rests.has(n)
-      if (on && px === x) all.push(path(`M${x} ${y + 8}C${x} ${y + R * .45} ${X} ${y + R * .4} ${X} ${Y - 6}`, "var(--own)", { "stroke-opacity": .6, "stroke-dasharray": "2 5" }))
-      all.push(hit("r" + n, cut(r.what_it_is, 300) + (r.how_much != null ? `. ${amount(n, r.how_much - r.worked_out.used)} left` : ""), () => show(["resource", n]), h("circle", { cx: X, cy: Y, r: 15, fill: "transparent" }), h("circle.lit.ring", { cx: X, cy: Y, r: 4.5, fill: "#0a0a0a", stroke: on ? "var(--own)" : "#7a7a7a", "stroke-width": 1.5 }), h("text", { x: X, y: Y + 1.25 * rem, style: "font-size:.8rem" + (on ? ";fill:#ededed" : "") }, cut(n, 13)))) })
+      if (on && px === x) all.unshift(path(`M${x} ${y + 8}C${x} ${y + R * .45} ${X} ${y + R * .4} ${X} ${Y - 6}`, "var(--text)", { "stroke-opacity": .6, "stroke-dasharray": "2 5" }))
+      all.push(hit("r" + n, cut(r.what_it_is, 300) + (r.how_much != null ? `. ${amount(n, r.how_much - r.worked_out.used)} left` : ""), () => show(["resource", n]), h("circle", { cx: X, cy: Y, r: 15, fill: "transparent" }), h("circle.lit.ring", { cx: X, cy: Y, r: 4.5, fill: "#0a0a0a", stroke: on ? "var(--text)" : "#7a7a7a", "stroke-width": 1.5 }), h("text", { x: X, y: Y + 1.25 * rem, style: "font-size:.8rem" + (on ? ";fill:#ededed" : "") }, cut(n, 13)))) })
     if (has.length > 5) { const [X, Y] = spot(places - 1); all.push(hit("more", `${has.length - 4} more resources`, () => show(["resources"]), h("circle", { cx: X, cy: Y, r: 15, fill: "transparent" }), h("text", { x: X, y: Y + 5 }, `+${has.length - 4}`))) }
 
+    // the agent stands where its promise is; when that is over, it sleeps at the door
+    const at = open ? px : x - R, tall = 2.6 * rem, agent = p && h("g.point", {}, h("circle", { cx: at, cy: y, r: tall * .68, fill: "#0a0a0a" }), h("g", { transform: `translate(${at - tall / 2} ${y - tall / 2}) scale(${tall / 48})` }, figure(id, doing(p), { style: sync(6) })))
     if (p) {
-      const quiet = "#333", done = w.closed_as === "done", lit = open ? C : done ? "var(--done)" : "#8f8f8f", stop = open ? px : done ? x + out - me : x
+      const quiet = "#333", done = w.closed_as === "done", lit = open || done ? "#e5e5e5" : "#6f6f6f", stop = open ? px : done ? x + out - me : x
       const run = open && (awake || mine) && !still.matches
-      const bits = [path(`M${x - out + me} ${y}H${x + out - me}`, "transparent", { "stroke-width": 26 }), open || done ? path(`M${stop} ${y}H${x + out - me}`, quiet, { "stroke-dasharray": "2 5" }) : null, path(`M${x - out + me} ${y}H${stop}`, lit, { "stroke-width": 1.8, "stroke-opacity": run ? .45 : 1, class: "lit" })]
+      const bits = [path(`M${x - out + me} ${y}H${x + out - me}`, "transparent", { "stroke-width": 26 }), open || done ? path(`M${stop} ${y}H${x + out - me}`, quiet, { "stroke-dasharray": "2 5" }) : null, path(`M${x - out + me} ${y}H${stop}`, lit, { "stroke-width": 1.5, "stroke-opacity": run ? .35 : .6, class: "lit" })]
       if (run && awake) bits.push(h("path.run", { d: `M${x - out + me} ${y}H${stop}`, pathLength: 1, fill: "none", stroke: "#fff", "stroke-width": 1.8, "stroke-dasharray": ".12 1.13", style: sync(2.6) }))
-      if (open) bits.push(h("g.point", {}, h("circle" + (awake ? ".beat" : ""), { cx: px, cy: y, r: 3.2 * rem, fill: "url(#glow)", style: sync(2.4) }), h("circle.ring", { cx: px, cy: y, r: 7, fill: "#fff", stroke: C, "stroke-width": 3 })))
+      if (open) bits.push(agent)
       if (!open && !done) bits.push(h("circle", { cx: x, cy: y, r: 5, fill: "#0a0a0a", stroke: "#cfcfcf", "stroke-width": 1.5 }))
-      if (w.handover && (done || w.standing === "handed over")) w.handover.made.slice(0, 5).forEach((_, j, a) => bits.push(h("path", { d: `M${x + (j - (a.length - 1) / 2) * 20} ${y - 8}l8 8l-8 8l-8-8z`, fill: "var(--own)" })))
+      if (w.handover && (done || w.standing === "handed over")) w.handover.made.slice(0, 5).forEach((_, j, a) => bits.push(h("path", { d: `M${x + (j - (a.length - 1) / 2) * 20} ${y - 8}l8 8l-8 8l-8-8z`, fill: "var(--text)" })))
       all.push(hit("p" + id, `${standing(p)}: ${cut(p.will_be_true, 300)}`, () => show(["promise", +id]), bits))
     }
     waiting.slice(0, 6).forEach(([i, q], k) => all.push(hit("p" + i, `Waits for its turn: ${cut(q.will_be_true, 300)}`, () => show(["promise", +i]), h("circle", { cx: x - out, cy: y - 2.9 * rem - k * 1.3 * rem, r: 9, fill: "transparent" }), h("circle.lit.ring", { cx: x - out, cy: y - 2.9 * rem - k * 1.3 * rem, r: 4.5, fill: "#0a0a0a", stroke: "#a1a1a1", "stroke-width": 1.5 }))))
     const person = (X, t, on) => all.push(h("circle", { cx: X, cy: y, r: me, fill: "#0b0b0b", stroke: on ? C : "#444" }), h("circle", { cx: X, cy: y - .3 * rem, r: .28 * rem, fill: "none", stroke: "#ededed", "stroke-width": 1.4 }), h("path", { d: `M${X - .53 * rem} ${y + .6 * rem}a${.53 * rem} ${.53 * rem} 0 0 1 ${1.06 * rem} 0`, fill: "none", stroke: "#ededed", "stroke-width": 1.4 }), h("text", { x: X, y: y + me + 1.35 * rem }, t))
     person(x - out, waiting.length ? `You ask, ${waiting.length} more wait${waiting.length > 1 ? "" : "s"}` : "You ask", mine && px < x); person(x + out, "You accept", w?.standing === "handed over")
-    const moved = from && from.id === id && open && from.at !== (px - x) / R ? from.at * R - (px - x) : 0; from = { id, at: (px - x) / R }
+    const moved = from && from.name === name && from.id === id && from.at !== (at - x) / R ? from.at * R - (at - x) : 0; from = { name, id, at: (at - x) / R }
+    if (!open && p) all.push(agent)
     svg.replaceChildren(...all.filter(Boolean))
     if (moved && !still.matches) svg.querySelector(".point")?.animate([{ transform: `translateX(${moved}px)` }, { transform: "none" }], { duration: 900, easing: "cubic-bezier(.6,0,.2,1)" })
   } else svg.replaceChildren(...all)
@@ -253,12 +253,12 @@ function panel(fresh) {
   if (kind === "record") {
     if (!fresh && e.querySelector("ol")?.dataset.of === name) { const o = e.querySelector("ol"), n = +o.dataset.last; o.prepend(...record.filter(r => r.id > n).reverse().map(entry)); o.dataset.last = last; return }
     kids = [top("Record, newest first"), h("ol", { "data-last": last, "data-of": name }, record.toReversed().map(entry))]
-  } else if (kind === "promises") kids = [top("Promises, newest first"), list(Object.entries(canopy.promises).reverse().map(([i, p]) => h("li", {}, h("button", { type: "button", onclick: () => show(["promise", +i]) }, h("b", {}, p.will_be_true), h("small." + tone(p), {}, standing(p))))), "Nothing promised yet.")]
+  } else if (kind === "promises") kids = [top("Promises, newest first"), list(Object.entries(canopy.promises).reverse().map(([i, p]) => h("li.who", {}, h("button", { type: "button", onclick: () => show(["promise", +i]) }, icon(i, p), h("b", {}, p.will_be_true), h("small." + tone(p), {}, standing(p))))), "Nothing promised yet.")]
   else if (kind === "resources") kids = [top("Resources"), list(Object.values(canopy.resources).map(r => { const n = handle(r.what_it_is), l = r.worked_out
     return h("li", {}, h("button", { type: "button", onclick: () => show(["resource", n]) }, h("b", {}, n), h("small", {}, r.how_much != null ? `${amount(n, r.how_much - l.used)} left of ${amount(n, r.how_much)}` : more(r.what_it_is) || "There"))) }), "Nothing here."), h("div.row", { style: "margin-top:1.4rem" }, h("button", { type: "button", onclick: () => openGive() }, "Give"))]
   else if (kind === "promise") {
     const p = canopy.promises[key], w = p.worked_out, a = w.answer, d = w.handover, ask = record.find(r => r.id === key)
-    kids = [top("Promise"), h("h2.words", {}, p.will_be_true), facts([
+    kids = [top("Promise"), h("div.who", {}, icon(key, p), h("h2.words", {}, p.will_be_true)), facts([
       ["Now", standing(p) + (w.stuck ? `. ${w.stuck}` : "")], ["Asked", ask && ask.words !== "Asked: " + p.will_be_true ? ask.words.replace("Asked: ", "") : null], ["Who to whom", `${p.from} to ${p.to === ME ? "you" : p.to}`],
       ["Rests on", p.rests_on.map(r => h("div", {}, link(r.resource, ["resource", r.resource]), r.how_much ? ` ${amount(r.resource, r.how_much)}` + (isOpen(p) ? `, ${amount(r.resource, w.holds[r.resource] ?? 0)} of it left` : "") : ""))],
       a && ["Answer", a.words], a?.answer === "part" && a.will_be_true !== p.will_be_true && ["Offers", a.will_be_true], a?.needs?.length && ["Needs", uses(a.needs)],
