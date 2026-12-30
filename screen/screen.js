@@ -200,7 +200,7 @@ function stage() {
     all.push(...names)
     const has = Object.values(canopy.resources).filter(r => !r.worked_out.made_by), rests = new Set(open ? p.rests_on.map(r => r.resource) : [])
     has.sort((a, b) => rests.has(handle(b.what_it_is)) - rests.has(handle(a.what_it_is)))
-    const shown = has.slice(0, has.length > 5 ? 4 : 5), places = shown.length + (has.length > 5), spread = Math.min(1.5, .36 * (places - 1))
+    const shown = has.slice(0, has.length > 5 ? 4 : 5), places = shown.length + (has.length > 5), spread = Math.max(Math.min(1.5, .36 * (places - 1)), 3.4 * rem / (R * .83) * (places - 1)) // in a small circle the names need more of it
     const spot = k => { const a = Math.PI / 2 + (places > 1 ? spread * (.5 - k / (places - 1)) : 0); return [x + R * .83 * Math.cos(a), y + R * .83 * Math.sin(a)] }
     const px = !p ? x : w.standing === "handed over" ? x + R : w.standing === "asked" && open ? x - R : x
     shown.forEach((r, k) => { const [X, Y] = spot(k), n = handle(r.what_it_is), on = rests.has(n)
@@ -244,7 +244,7 @@ function show(what, back) {
 }
 const SIGNS = {
   back: "M19 12H5M11 6l-6 6 6 6", open: "M10 5H5v14h14v-5M13 5h6v6M19 5l-9 9", add: "M12 5v14M5 12h14",
-  Intelligence: "M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2Z", Files: "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z", Web: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M3.5 12h17M12 3c2.6 2.6 3.7 5.7 3.7 9s-1.1 6.4-3.7 9c-2.6-2.6-3.7-5.7-3.7-9s1.1-6.4 3.7-9", Record: "M6 4h12v16H6ZM9.5 9h5M9.5 12.5h5M9.5 16h2.5",
+  Intelligence: "M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2Z", "File tool": "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z", "Web tool": "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M3.5 12h17M12 3c2.6 2.6 3.7 5.7 3.7 9s-1.1 6.4-3.7 9c-2.6-2.6-3.7-5.7-3.7-9s1.1-6.4 3.7-9", Record: "M6 4h12v16H6ZM9.5 9h5M9.5 12.5h5M9.5 16h2.5",
   made: "M12 4l8 8-8 8-8-8Z", given: "M4 8l8-4 8 4v8l-8 4-8-4ZM4 8l8 4 8-4M12 12v8" }
 const sign = (n, r) => h("svg.sign", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: r?.worked_out.made_by ? SIGNS.made : Object.hasOwn(SIGNS, n) && (!r || /^[A-Z]/.test(n)) ? SIGNS[n] : SIGNS.given }))
 function purse(r) { // what is left of the intelligence; the lighter part of the bar is held for a promise
