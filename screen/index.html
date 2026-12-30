@@ -18,10 +18,16 @@
 <p id="lost" role="status" hidden>The program doesn't answer. Trying again…</p>
 
 <form id="start" hidden>
-  <label class="first"><span>What should it do first?</span><textarea name="first" rows="3" placeholder="A one-page website for a small coffee shop"></textarea></label>
-  <div class="two"><label>Name <input name="name" maxlength="60" required autocomplete="off"></label>
-  <label>Intelligence, $ <input name="how_much" type="number" min="0.02" step="any" value="2" required></label></div>
-  <div class="row"><button class="main">Start the canopy</button><button type="button" id="back">Back</button></div>
+  <button type="button" id="back" class="back"><svg class="sign" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>Back</button>
+  <label for="first"><h1>What should it do first?</h1></label>
+  <div class="box">
+    <textarea id="first" name="first" rows="3" placeholder="A one-page website for a small coffee shop"></textarea>
+    <div>
+      <label><span>Name</span><input name="name" maxlength="60" required autocomplete="off"></label>
+      <label><span>Intelligence $</span><input name="how_much" type="number" min="0.02" step="any" value="2" required></label>
+      <button class="main" aria-label="Start the canopy" title="Start the canopy"><svg class="sign" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+    </div>
+  </div>
 </form>
 
 <footer>

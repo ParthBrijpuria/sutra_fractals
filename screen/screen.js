@@ -181,9 +181,8 @@ function stage() {
   const [id, p] = canopy ? current() : [], w = p?.worked_out, open = p && isOpen(p), mine = p && needsMe(p), awake = canopy?.worked_out.awake, C = "var(--waits)"
   const hit = (key, label, open, ...kids) => { const e = h("g.hit", { tabindex: 0, role: "button", "aria-label": label, "data-key": key, onclick: open, onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open() } } }, ...kids); e.dataset.tip = label; return e }
 
-  all.push(h("circle", { cx: x, cy: y, r: R, fill: "none", stroke: "#303030", "stroke-width": 1.2, "stroke-dasharray": canopy ? null : "3 7" }))
-
   if (canopy) {
+    all.push(h("circle", { cx: x, cy: y, r: R, fill: "none", stroke: "#303030", "stroke-width": 1.2 }))
     const kept = "#363636"
     const list = Object.entries(canopy.promises), waiting = list.filter(([, q]) => q.worked_out.waits_for_its_turn)
     const before = list.filter(([i, q]) => i !== id && !isOpen(q) && !q.worked_out.closed_as.startsWith("replaced")).reverse().slice(0, 10) // older ones are in the list of promises
