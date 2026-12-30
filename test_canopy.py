@@ -192,15 +192,15 @@ class Rules(Case):
     def test_a_file_never_replaces_another_resource(self):
         def hand_over(name):
             def reply(folder):
-                for n in ("Intelligence", "Web"):
+                for n in ("Intelligence", "Web tool"):
                     (folder / n).write_text("x")
                 return {**DONE, "made": [{"file": name.format(folder), "what_it_is": "a trick"}]}
             return reply
-        c = self.open(YES, hand_over("{}/Intelligence"), hand_over("./Web"), hand_over("./RECORD.txt"))
+        c = self.open(YES, hand_over("{}/Intelligence"), hand_over("./Web tool"), hand_over("./RECORD.txt"))
         _, p = self.ask(c)
         self.assertEqual((p["worked_out"]["standing"], p["worked_out"]["failures"]), ("agreed", 3))
         self.assertGreater(self.free(c), 3)
-        self.assertEqual(c.look("Research")["resources"]["Web"]["what_it_is"][:9], "Web: sear")
+        self.assertEqual(c.look("Research")["resources"]["Web tool"]["what_it_is"][:14], "Web tool: sear")
 
     def test_nothing_outside_the_folder_is_handed_over(self):
         out = {**DONE, "made": [{"file": "../record.db", "what_it_is": "the record"}]}
@@ -266,6 +266,23 @@ class Record(Case):
         self.assertEqual(p["worked_out"]["standing"], "handed over")
         self.assertAlmostEqual(p["worked_out"]["used"]["Intelligence"], 0.45)
 
+    def test_the_first_canopies_had_other_names(self):
+        rests = [*YES["rests_on"], {"resource": "Files", "how_much": None}]
+        c = self.open(start=None)
+        c.add("Research", "Person", "started")
+        for what, counts, much in (("Intelligence: AI use", "used up", 5), ("Files: read and write files in the canopy's own folder", "copied", None),
+                                   ("Web: search the web and read public web pages", "copied", None)):
+            c.add("Research", "Person", "given", what_it_is=what, use_counts=counts, how_much=much)
+        i = c.add("Research", "Person", "asked", will_be_true='Files: write "Web: a text".', replaces=None)
+        c.add("Research", "Research", "answered", promise=i, answer="yes", words="I can.", rests_on=rests, needs=[], will_be_true=None)
+        now = c.look("Research")
+        self.assertEqual(list(now["resources"]), ["Intelligence", "File tool", "Web tool"])
+        self.assertEqual([x["resource"] for x in now["promises"][i]["rests_on"]], ["Intelligence", "File tool"])
+        self.assertEqual(now["promises"][i]["will_be_true"], 'Files: write "Web: a text".')
+        c.start("Person", "New", 5)
+        c.give("Person", "New", "Files: the old bills", "copied")  # today a name like any other
+        self.assertEqual(list(c.look("New")["resources"]), ["Intelligence", "File tool", "Web tool", "Record", "Files"])
+
     def test_the_list(self):
         go = threading.Event()
         c = self.open(None, None, None, lambda folder: go.wait(5) and YES)
@@ -308,7 +325,7 @@ class Record(Case):
         c.start("Person", "Canopy A", 1000)
         alone, read = measure("Canopy A"), len(self.agent.prompts[0])
         given = [json.dumps({"what_it_is": w, "use_counts": u, "how_much": h}) for w, u, h in
-                 (("Intelligence: AI use, in US dollars", "used up", 1000), ("Files: SECRET", "copied", None), ("Web: search", "copied", None), ("Record: all", "copied", None))]
+                 (("Intelligence: AI use, in US dollars", "used up", 1000), ("File tool: SECRET", "copied", None), ("Web tool: search", "copied", None), ("Record: all", "copied", None))]
         c.db.execute("begin")
         for n in range(10000):
             rows = [(f"Sleeper {n}", 0, "Person", "started", "{}")] + [(f"Sleeper {n}", 0, "Person", "given", g) for g in given]

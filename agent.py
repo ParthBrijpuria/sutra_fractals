@@ -16,7 +16,7 @@ MODEL = "claude-sonnet-5-6"
 PRICE = {"input_tokens": 2, "output_tokens": 10, "cache_creation_input_tokens": 4, "cache_read_input_tokens": 0.1}
 WEB_CALL = 0.02
 LONGEST_STEP = 16000  # tokens; bounds by how much one run can go over its limit
-TOOLS = {"Files": ["Read", "Glob", "Grep", "Write", "Edit"], "Web": ["WebSearch", "WebFetch"]}
+TOOLS = {"File tool": ["Read", "Glob", "Grep", "Write", "Edit"], "Web tool": ["WebSearch", "WebFetch"]}
 IN_WORDS = {"Read": "Reads {}", "Write": "Writes {}", "Edit": "Changes {}", "Glob": "Looks which files are there", "Grep": "Searches its files for {}",
             "WebSearch": "Searches the web for {}", "WebFetch": "Reads {}"}
 ONLY_LOOKING = {"Read", "Glob", "Grep"}
@@ -142,7 +142,7 @@ def listen(process, prompt, folder, step):
         if said["type"] == "assistant":
             calls = [c for c in said["message"]["content"] if c["type"] == "tool_use" and c["name"] in IN_WORDS]
             doing += [describe(c, folder) for c in calls]
-            web += sum(c["name"] in TOOLS["Web"] for c in calls)
+            web += sum(c["name"] in TOOLS["Web tool"] for c in calls)
         elif said["type"] == "stream_event" and said["event"]["type"] == "message_delta":
             usage = said["event"]["usage"]
             used = sum((usage.get(k) or 0) * price for k, price in PRICE.items()) / 1e6

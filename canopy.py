@@ -15,10 +15,11 @@ import agent
 INTELLIGENCE = "Intelligence"
 USE_COUNTS = ("used up", "comes back", "copied")
 AT_THE_START = [
-    "Files: read and write files in the canopy's own folder",
-    "Web: search the web and read public web pages",
+    "File tool: read and write files in the canopy's own folder",
+    "Web tool: search the web and read public web pages",
     "Record: everything that happened in this canopy, in order, in the file record.txt",
 ]
+OLD_NAMES = {"Files": "File tool", "Web": "Web tool"}  # so the first canopies have them in their record; they are read with the new names
 RECORD = "record.txt"  # written anew for every run, so that the agent can read it
 SMALLEST = 0.02  # less intelligence than one step of an agent usually takes; no agent is started on it
 TRIES = 3  # so many failures in a row, then the canopy waits until somebody says "go on"
@@ -29,7 +30,7 @@ class Refused(Exception):
 
 
 def handle(what_it_is):
-    """A resource is called by the words before its first colon: "Web: search the web" is "Web"."""
+    """A resource is called by the words before its first colon: "Web tool: search the web" is "Web tool"."""
     return what_it_is.split(": ")[0].strip()
 
 
@@ -265,6 +266,9 @@ class Canopies:
             found = self.db.execute("select id, at, by, what, details from record where canopy=? order by id", (canopy,)).fetchall()
         if not found:
             raise Refused(f"There is no canopy called {canopy}.")
+        if any(what == "given" and '"Files: read and write files in' in d for _, _, _, what, d in found):
+            for old, new in OLD_NAMES.items():
+                found = [(*r, d.replace(f'"what_it_is": "{old}: ', f'"what_it_is": "{new}: ').replace(f'"resource": "{old}"', f'"resource": "{new}"')) for *r, d in found]
         return [(i, at, by, what, json.loads(d)) for i, at, by, what, d in found]
 
     def look(self, canopy):
