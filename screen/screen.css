@@ -83,4 +83,4 @@ dialog form { display: grid; gap: 1.1rem } dialog fieldset { display: flex; padd
 @media (max-width: 1500px) { body.side { --list: 0px } body.side #list { display: none } } /* no room for both */
 @media (max-width: 1199px) { .list #now :is(.words, .file, .link) { display: none } }
 @media (max-height: 860px) { #now { max-height: 52vh } #now .title span, #now .words { -webkit-line-clamp: 2 } #now h1:not(.long) .title span { -webkit-line-clamp: 3 } }
-@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important } }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important } }

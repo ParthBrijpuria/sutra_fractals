@@ -172,6 +172,7 @@ function flow(x, y, R, L, W, H) {
 function stage() {
   const svg = $("#stage"), had = document.activeElement?.closest?.("#stage .hit")?.dataset.key, rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
   const L = $("#list").offsetWidth, W = innerWidth - L - (side ? $("#side").offsetWidth : 0), H = innerHeight, x = L + W / 2, y = H * .445, R = Math.min(H * .335, W * (side ? .25 : .29)), out = Math.min(R * 1.38, W / 2 - 3 * rem), me = 1.45 * rem
+  $("#fold").ariaExpanded = L > 0
   svg.setAttribute("viewBox", `0 0 ${innerWidth} ${H}`)
   const now = performance.now(), sync = s => `animation-delay:-${now % (s * 1000)}ms` // drawing again must not restart the motion
   const curve = (a, b, c, d) => `M${a} ${b}C${(a + c) / 2} ${b} ${(a + c) / 2} ${d} ${c} ${d}`
@@ -318,9 +319,15 @@ for (const b of document.querySelectorAll("#parts button")) b.onclick = () => sh
 
 /* ---------- the list of canopies ---------- */
 let most = 50 // so many names are loaded
-let wide = localStorage.getItem("list") ? localStorage.getItem("list") === "open" : innerWidth >= 1200
-function fold() { document.body.classList.toggle("list", wide); $("#fold").ariaExpanded = wide; stage() }
-$("#fold").onclick = () => { wide = !wide; localStorage.setItem("list", wide ? "open" : "folded"); fold(); lookAtAll().catch(() => {}) }
+let wide = innerWidth >= 1200
+try { const was = localStorage.getItem("list"); if (was) wide = was === "open" } catch { /* the browser keeps nothing: it starts as if new */ }
+function fold() { document.body.classList.toggle("list", wide); stage() }
+$("#fold").onclick = () => {
+  wide = !$("#list").offsetWidth
+  try { localStorage.setItem("list", wide ? "open" : "folded") } catch { /* not kept, but it still folds */ }
+  fold(); if (wide && !$("#list").offsetWidth) { show(null); $("#fold").focus() } // no room for both: the panel gives way
+  lookAtAll().catch(() => {})
+}
 $("#new").onclick = () => choose(null)
 const theList = (has, most) => knock(`/list?for=${ME}&has=${encodeURIComponent(has)}&most=${most}`)
 async function lookAtAll() {
