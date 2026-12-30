@@ -23,7 +23,10 @@ h2 { font-size: 1.4rem; font-weight: 500; letter-spacing: -.02em; line-height: 1
 .row .quiet:first-child { padding-left: 0 }
 .row .main { background: var(--main); border-color: var(--main); color: #fff; font-weight: 500 } .row .main:hover { background: #2a5fe0; border-color: transparent }
 
-#stage { position: fixed; inset: 0; width: 100%; height: 100% }
+#stage { position: fixed; inset: 0; width: 100%; height: 100%; background: radial-gradient(circle, #ffffff12 1px, transparent 1.4px); cursor: grab; touch-action: none; user-select: none } #stage.held, #stage.held .hit { cursor: grabbing }
+body:has(#start:not([hidden])) #stage { background: none; cursor: default }
+#zoom { position: fixed; right: calc(1.3rem + var(--side)); bottom: 1.3rem; display: flex; padding: .2rem; border: 1px solid #222; border-radius: 9rem; background: #101010; font-size: .87rem; color: var(--soft) } #zoom.up { bottom: auto; top: 3.9rem }
+#zoom button { display: grid; place-items: center; min-width: 2rem; height: 2rem; border-radius: 9rem; transition: background .15s, color .15s } #zoom button:last-child { padding: 0 .75rem } #zoom button:enabled:hover { background: #1f1f1f; color: #fff } #zoom button:disabled { opacity: .4 }
 #stage .hit { cursor: pointer; outline: 0 } #stage .hit > .big { fill: transparent; stroke: transparent; stroke-width: 18 }
 #stage .hit:is(:hover, :focus-visible) .lit { stroke: #fff; stroke-opacity: 1 } #stage .hit:is(:hover, :focus-visible) :is(text, .gem) { fill: #fff }
 #stage .hit:focus-visible .ring { stroke: var(--text) }
@@ -33,7 +36,8 @@ h2 { font-size: 1.4rem; font-weight: 500; letter-spacing: -.02em; line-height: 1
 @keyframes left { 0%, 15%, 29%, 43%, 58%, 72%, 100% { transform: rotate(14deg) } 9%, 36%, 65% { transform: translate(0, 1.9px) rotate(14deg) scale(1, .63) } } @keyframes right { 0%, 15%, 31%, 44%, 59%, 100% { transform: rotate(14deg) } 23%, 51% { transform: translate(0, 1.9px) rotate(14deg) scale(1, .63) } } @keyframes read { 0%, 100% { transform: translate(-2.5px, .7px) } 45%, 55% { transform: translate(2.5px, .7px) } }
 @keyframes blink { 0%, 35%, 41%, 100% { transform: none } 38% { transform: scale(1, .08) } } @keyframes run { from { stroke-dashoffset: 1.25 } to { stroke-dashoffset: 0 } } @keyframes beat { 50% { opacity: .45 } }
 
-header { min-height: 2.5rem; position: fixed; inset: .95rem calc(1.7rem + var(--side)) auto calc(1.7rem + var(--list)); display: flex; justify-content: space-between; align-items: center; gap: 2rem; pointer-events: none } header > * { pointer-events: auto }
+header::before { content: ""; position: absolute; z-index: -1; inset: -.95rem -1.7rem -1.2rem; background: linear-gradient(#0a0a0a 55%, transparent); pointer-events: none }
+header { isolation: isolate; min-height: 2.5rem; position: fixed; inset: .95rem calc(1.7rem + var(--side)) auto calc(1.7rem + var(--list)); display: flex; justify-content: space-between; align-items: center; gap: 2rem; pointer-events: none } header > * { pointer-events: auto }
 #which { display: flex; align-items: center; gap: .6rem; min-width: 0; font-weight: 500 } #which span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap } #fold { flex: none; display: grid; padding: .45rem; margin-left: -.45rem; color: var(--soft) } #fold:hover { color: #fff }
 #parts { display: flex; gap: .1rem; margin-right: -.8rem; font-size: .93rem } #parts button { padding: .35rem .8rem; border-radius: 9rem; color: var(--dim); transition: color .15s, background .15s } #parts button:hover { color: #fff } #parts button[aria-pressed=true] { background: #1c1c1c; color: #fff }
 #list { position: fixed; inset: 0 auto 0 0; width: var(--list); display: none; flex-direction: column; padding: 1.1rem .7rem 0; border-right: 1px solid #1c1c1c; background: #0a0a0a } .list #list { display: flex }

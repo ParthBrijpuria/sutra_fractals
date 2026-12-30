@@ -82,11 +82,11 @@ async function look() {
 }
 const latest = async () => (await theList("", 1)).canopies[0]?.name
 async function choose(n) {
-  name = n; last = 0; canopy = null; record = []; from = null
+  name = n; last = 0; canopy = null; record = []; from = null; view = { x: 0, y: 0, k: 1 }
   setMode(null); field.value = ""; show(null); refused(null)
   history.replaceState(null, "", n ? "#" + encodeURIComponent(n) : location.pathname)
   $("#which span").textContent = n || ""; lookAtAll().catch(() => {})
-  for (const s of ["#ask", "#now", "#left", "#parts"]) $(s).hidden = !n
+  for (const s of ["#ask", "#now", "#left", "#parts", "#zoom"]) $(s).hidden = !n
   $("#start").hidden = !!n; document.title = n || "Canopy"
   stage()
   if (n) await look()
@@ -172,12 +172,37 @@ function clock() {
   if (e) { const s = woke ? Math.max(0, Math.round(Date.now() / 1000 - woke.at)) : 0; e.textContent = woke && current()[0] == canopy.worked_out.awake ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "" }
 }
 
+/* The canvas: only the canopy zooms and moves, the rest of the screen stays */
+let view = { x: 0, y: 0, k: 1 } // the corner that is seen, and how much of the canopy fits: less is nearer
+let mid = null // the middle of the free room, and how far the canopy reaches from there
+let gliding = 0
+const between = (n, low, high) => Math.min(high, Math.max(low, n))
+function frame() {
+  const { x, y, wide, high } = mid, k = view.k
+  view.x = between(view.x, x - wide - x * k, x + wide - x * k); view.y = between(view.y, y - high - y * k, y + high - y * k) // it can't get lost
+  const svg = $("#stage"), dots = 26 * 2 ** (Math.log2(1 / k) - Math.floor(Math.log2(1 / k)))
+  svg.setAttribute("viewBox", `${view.x} ${view.y} ${innerWidth * k} ${innerHeight * k}`)
+  svg.style.backgroundSize = `${dots}px ${dots}px`; svg.style.backgroundPosition = `${(x - view.x) / k - dots / 2}px ${(y - view.y) / k - dots / 2}px`
+  const [less, more, reset] = $("#zoom").children
+  less.disabled = k >= 2.5; more.disabled = k <= .125; reset.disabled = k === 1 && Math.hypot(view.x, view.y) < 1
+}
+function zoomed(by, x = mid.x, y = mid.y, v = view) { const k = between(v.k / by, .125, 2.5); return { x: v.x + x * (v.k - k), y: v.y + y * (v.k - k), k } } // what is under (x, y) stays there
+function glide(to) {
+  cancelAnimationFrame(gliding); const a = view, start = performance.now()
+  const go = now => { const t = still.matches ? 1 : between((now - start) / 220, 0, 1), e = 1 - (1 - t) ** 3; view = t === 1 ? { ...to } : { x: a.x + (to.x - a.x) * e, y: a.y + (to.y - a.y) * e, k: a.k + (to.k - a.k) * e }; frame(); glide.to = t < 1 && to; if (t < 1) gliding = requestAnimationFrame(go) }
+  glide.to = to; gliding = requestAnimationFrame(go)
+}
+const nearer = by => glide(zoomed(by, mid.x, mid.y, glide.to || view)) // quick clicks add up
+const whole = () => glide({ x: 0, y: 0, k: 1 })
+function stop() { cancelAnimationFrame(gliding); glide.to = null }
+
 /* The canopy: every promise is a line, from the one who asks, through the canopy, back to the one who accepts */
 function stage() {
   const svg = $("#stage"), had = document.activeElement?.closest?.("#stage .hit")?.dataset.key, rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
   const L = $("#list").offsetWidth, W = innerWidth - L - (side ? $("#side").offsetWidth : 0), H = innerHeight, x = L + W / 2, top = 4.6 * rem, room = H - $("#now").offsetHeight - 6.7 * rem - top, y = top + room / 2, R = Math.max(90, Math.min(room / 2, H * .37, W * (side ? .25 : .29))), out = Math.min(R * 1.38, W / 2 - 3 * rem), me = 1.45 * rem
   $("#fold").ariaExpanded = L > 0
-  svg.setAttribute("viewBox", `0 0 ${innerWidth} ${H}`)
+  if (mid) { view.x += (x - mid.x) * (1 - view.k); view.y += (y - mid.y) * (1 - view.k) } // the room changed: what is in its middle stays there
+  mid = { x, y, wide: out, high: R }; $("#zoom").classList.toggle("up", W < 67 * rem); frame() // no room beside the dock: it goes up
   const now = performance.now(), sync = s => `animation-delay:-${now % (s * 1000)}ms` // drawing again must not restart the motion
   const curve = (a, b, c, d) => `M${a} ${b}C${(a + c) / 2} ${b} ${(a + c) / 2} ${d} ${c} ${d}`
   const path = (d, stroke, more = {}) => h("path", { d, fill: "none", stroke, "stroke-width": 1.2, ...more })
@@ -391,6 +416,7 @@ function list(rows, more, has) {
   if (held) [...box.querySelectorAll("button")].find(b => b.textContent === held)?.focus()
 }
 addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && canopy && !give.open && "+=-0".includes(e.key)) { e.preventDefault(); e.key === "0" ? whole() : nearer(e.key === "-" ? 1 / 1.4 : 1.4) }
   if (e.key === "Escape" && !give.open) mode ? setMode(null) : side && show(null)
   if (e.key === "/" && !e.target.closest("input, textarea, select") && name) { e.preventDefault(); field.focus() }
 })
@@ -400,7 +426,31 @@ function tell(e) {
   tip.textContent = t.dataset.tip; const b = e.clientX ? { x: e.clientX, y: e.clientY } : (r => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 }))(t.getBoundingClientRect())
   tip.style.left = Math.min(b.x + 14, innerWidth - tip.offsetWidth - 12) + "px"; tip.style.top = Math.min(b.y + 16, innerHeight - tip.offsetHeight - 12) + "px"
 }
-$("#stage").onpointermove = tell; $("#stage").onpointerleave = () => tip.hidden = true
+const board = $("#stage"), zooms = $("#zoom").children
+zooms[0].onclick = () => nearer(1 / 1.4); zooms[1].onclick = () => nearer(1.4); zooms[2].onclick = whole
+addEventListener("wheel", e => { // Ctrl and the wheel, or two fingers, zoom the canopy too, not the page
+  const on = board.contains(e.target); if (!canopy || give.open || !on && !e.ctrlKey) return
+  e.preventDefault(); stop(); tip.hidden = true
+  const far = between(e.deltaY * (e.deltaMode ? 33 : 1), -120, 120), by = Math.exp(-far * (e.ctrlKey && Math.abs(far) < 50 ? .01 : .0018))
+  view = on ? zoomed(by, e.clientX, e.clientY) : zoomed(by); frame()
+}, { passive: false })
+let grip = null, dragged = false
+function letGo() { grip = null; board.classList.remove("held") }
+board.onpointerdown = e => { dragged = false; if (canopy && e.button === 0) { stop(); grip = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y } } }
+board.onpointermove = e => {
+  if (grip && !(e.buttons & 1)) letGo() // the button came up outside the window
+  if (grip && !dragged && Math.hypot(e.clientX - grip.x, e.clientY - grip.y) > 4) { dragged = true; board.setPointerCapture(e.pointerId); board.classList.add("held"); tip.hidden = true }
+  if (!grip || !dragged) return tell(e)
+  view.x = grip.vx - (e.clientX - grip.x) * view.k; view.y = grip.vy - (e.clientY - grip.y) * view.k; frame()
+}
+board.onpointerup = board.onpointercancel = letGo
+board.addEventListener("click", e => { if (dragged) e.stopPropagation() }, true) // the end of a drag is no click
+board.addEventListener("focusin", e => { // what the keyboard reaches must be seen
+  if (!e.target.matches(":focus-visible")) return
+  const r = e.target.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2, low = $("footer").getBoundingClientRect().top
+  if (Math.abs(x - mid.x) > mid.x - $("#list").offsetWidth - 20 || y < 60 || y > low) { stop(); view.x += (x - mid.x) * view.k; view.y += (y - mid.y) * view.k; frame() }
+})
+board.onpointerleave = () => tip.hidden = true
 $("#stage").addEventListener("focusin", e => e.target.matches(":focus-visible") && tell(e)); $("#stage").addEventListener("focusout", () => tip.hidden = true)
 addEventListener("resize", stage)
 
