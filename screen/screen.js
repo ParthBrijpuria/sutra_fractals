@@ -154,7 +154,7 @@ function clock() {
   if (e) { const s = woke ? Math.max(0, Math.round(Date.now() / 1000 - woke.at)) : 0; e.textContent = woke && current()[0] == canopy.worked_out.awake ? `, ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "" }
 }
 
-/* The ground: a current that parts around the canopy, as water does around a stone. It moves while the canopy works */
+/* The ground: a current that parts around the canopy, as water does around a stone. Light runs along it while the canopy works */
 function flow(x, y, R, L, W, H) {
   const key = [x, y, R, W, H].join(); if (flow.key === key) return
   flow.key = key
@@ -163,9 +163,9 @@ function flow(x, y, R, L, W, H) {
     const s = (k + .35) * gap, d = [], end = Math.atan2(s, W * .56) // s: how far from the middle this line runs where nothing is in its way
     const turns = Array.from({ length: 81 }, (_, i) => [Math.atan2(s, (1 - i / 40) * W * .56), end + (Math.PI - 2 * end) * i / 80]).flat().sort((a, b) => b - a) // close together far out and near the canopy
     for (const t of turns) { const q = s / Math.sin(t) / 2, r = q + Math.sqrt(q * q + a * a); d.push(`${(x + r * Math.cos(t)).toFixed(1)} ${(y + side * r * Math.sin(t)).toFixed(1)}`) }
-    lines.push(h("path", { d: "M" + d.join("L") })); if ((k + (side > 0)) % 3 === 0) lines.push(h("path.go", { d: "M" + d.join("L"), pathLength: 1, style: `animation-delay:-${(k * 7.3 + side * 2.9 + 9) % 14}s` }))
+    lines.push(h("path", { d: "M" + d.join("L") }));
   }
-  $("#flow").replaceChildren(h("defs", {}, h("linearGradient", { id: "hue", gradientUnits: "userSpaceOnUse", x1: L, y1: 0, x2: L + W, y2: 0 }, ["one", "own", "two"].map((c, i) => h("stop", { offset: i / 2, "stop-color": `var(--${c})` })))), ...lines)
+  $("#flow svg").replaceChildren(h("defs", {}, h("linearGradient", { id: "hue", gradientUnits: "userSpaceOnUse", x1: L, y1: 0, x2: L + W, y2: 0 }, ["one", "own", "two"].map((c, i) => h("stop", { offset: i / 2, "stop-color": `var(--${c})` })))), ...lines)
 }
 
 /* The canopy: every promise is a line, from the one who asks, through the canopy, back to the one who accepts */
