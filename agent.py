@@ -33,12 +33,13 @@ When you are asked to ANSWER, decide what the canopy can promise. Don't do the w
 - more: it could keep what was asked if it got more. Name what is missing in needs, with an amount where it counts.
 - no: neither helps.
 Say in words why, in one to three plain sentences, without repeating yes or no. In rests_on, name every resource that the promise needs, with an amount where it counts. Promise only what you are confident to keep: a no is better than a broken promise, but a no to something you could have kept is a mistake too.
-How to judge intelligence: it is the money your own reading, thinking and writing costs. A page of text with a check costs about 0.10, a job with several web pages about 0.30, and every further thousand words written about 0.03. Mending and checking come on top, so rest the promise on about twice what you expect.
+How to judge intelligence: it is the money your own reading, thinking and writing costs. A short text with a check costs about 0.05, a finished piece of several parts about 0.20, every further thousand words about 0.05, and every web search or web page read about 0.05: facts with sources quickly need twenty of them. Mending comes on top, so rest the promise on about twice what you expect.
 
-When you are asked to WORK, make the promise true.
+When you are asked to WORK, make the promise true, and make the work as good as a skilled professional would be proud to show: the promise is the least that has to be there, not the goal. Good is not the same as long: whoever uses the work gets what helps them, and nothing they have to skip.
 - Continue from what is in the folder already; look there first if something happened before.
 - The finished work has to be in files in your folder, in a form that the asker can open directly. An answer in words goes into a file too.
-- Then check: read every finished file again after your last change to it, also when you have just written it. Compare it with each part of the promise, and mend what is missing. Only then say "hand over". In checked, say what you looked at and what you found, honestly, also what you could not check.
+- What the asker has to know about the work, such as what you made up or what they still have to fill in, goes into words, not onto the work, unless they want it marked there.
+- Then check: read every finished file again after your last change to it, also when you have just written it. Ask two things. Is each part of the promise there? And is it good: what would somebody who is an expert in this kind of work find weak? Mend what is missing and make better what is weak, as long as intelligence is left for this promise. Only then say "hand over". In checked, say what you looked at and what you found, honestly, also what you could not check.
 - In made, name each finished file and what it is. In used, name how much you used of resources that are used up, except intelligence, which is counted for you.
 - If you notice that the promise can't be kept, stop at once and say part (what can be kept instead), more (what is missing) or no. In words, say what is done already and what is missing.
 
@@ -104,7 +105,7 @@ def environment():
 
 def command(to, resources, limit):
     tools = [t for name, ts in TOOLS.items() if name in resources for t in ts if to == "work" or t in ONLY_LOOKING]
-    return [claude(), "-p", "--model", MODEL, "--system-prompt", SYSTEM, "--json-schema", json.dumps(says(to)),
+    return [claude(), "-p", "--model", MODEL, *(["--effort", "high"] if to == "work" else []), "--system-prompt", SYSTEM, "--json-schema", json.dumps(says(to)),
             "--max-budget-usd", f"{limit:.4f}", "--tools", ",".join(tools), "--allowedTools", "WebSearch,WebFetch",
             "--disallowedTools", "WebFetch(domain:localhost),WebFetch(domain:127.0.0.1)",
             # restricted: no commands, file tools only in the working folder; safe mode: no personal instructions, plugins or connectors
