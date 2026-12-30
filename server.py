@@ -60,6 +60,10 @@ class Door(BaseHTTPRequestHandler):
             self.send_json(409, {"refused": str(e)})
         except (TypeError, ValueError) as e:
             self.send_json(400, {"refused": f"That could not be understood: {e}"})
+        except ConnectionError:
+            pass  # whoever knocked has left
+        except Exception as e:
+            self.send_json(500, {"refused": f"Something broke: {type(e).__name__}: {e}"})
 
     def send_canopy(self, name, since):
         rows = self.canopies.rows(name)

@@ -3,10 +3,10 @@
 Only the record is stored, and it is only added to. Everything else is worked out from it.
 """
 import json
-import math
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import agent
@@ -16,8 +16,9 @@ USE_COUNTS = ("used up", "comes back", "copied")
 AT_THE_START = [
     "Files: read and write files in the canopy's own folder",
     "Web: search the web and read public web pages",
-    "Record: everything that happened in this canopy, in order",
+    "Record: everything that happened in this canopy, in order, in the file record.txt",
 ]
+RECORD = "record.txt"  # written anew for every run, so that the agent can read it
 SMALLEST = 0.02  # less intelligence than one step of an agent usually takes; no agent is started on it
 TRIES = 3  # so many failures in a row, then the canopy waits until somebody says "go on"
 
@@ -36,12 +37,13 @@ def words(text, most=20000):
         raise Refused("Some words are needed here.")
     if len(text) > most:
         raise Refused(f"That is too long: {len(text)} characters, {most} at most.")
+    text.encode()  # half a character can't be stored or sent: a ValueError
     return text.strip()
 
 
 def amount(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
-        raise Refused("The amount has to be a number above 0.")
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 1e12:
+        raise Refused("The amount has to be a number above 0, and not above 1e12.")
     return value
 
 
@@ -84,7 +86,7 @@ def work_out(name, rows):
             old = promises.get(d.get("replaces"))
             promises[id_] = {"from": name, "to": by, "will_be_true": d["will_be_true"], "rests_on": [], "worked_out": {
                 "standing": "asked", "closed_as": None, "turn": "from", "answer": None, "handover": None,
-                "used": {}, "used_since_yes": {}, "failures": 0, "replaces": d.get("replaces"),
+                "used": {}, "used_since_yes": {}, "failures": 0, "waits_for_its_turn": False, "stuck": None, "replaces": d.get("replaces"),
                 "place": old["worked_out"]["place"] if old else id_}}
         elif what == "woke":
             canopy["worked_out"].update(awake=d["promise"], run_used=0)
@@ -241,6 +243,18 @@ class Canopies:
         return self.db.execute("insert into record(canopy, at, by, what, details) values(?,?,?,?,?)",
                                (canopy, time.time(), by, what, json.dumps(details))).lastrowid
 
+    @contextmanager
+    def together(self):
+        """All entries inside are written, or none."""
+        with self.lock:
+            self.db.execute("begin")
+            try:
+                yield
+                self.db.execute("commit")
+            except BaseException:
+                self.db.execute("rollback")
+                raise
+
     def rows(self, canopy):
         with self.lock:
             found = self.db.execute("select id, at, by, what, details from record where canopy=? order by id", (canopy,)).fetchall()
@@ -271,21 +285,19 @@ class Canopies:
             return None
 
     def start(self, by, name, how_much):
-        name = words(name, 60)
-        with self.lock:
+        by, name = words(by, 60), words(name, 60)
+        amount(how_much)
+        with self.together():
             if self.db.execute("select 1 from record where canopy=? limit 1", (name,)).fetchone():
                 raise Refused(f"There is a canopy called {name} already.")
-            amount(how_much)
-            self.db.execute("begin")
             folder = self.add(name, by, "started")
             self.add(name, by, "given", what_it_is=f"{INTELLIGENCE}: AI use, in US dollars", use_counts="used up", how_much=how_much)
             for tool in AT_THE_START:
                 self.add(name, by, "given", what_it_is=tool, use_counts="copied", how_much=None)
-            self.db.execute("commit")
             (self.folder / str(folder)).mkdir(exist_ok=True)
 
     def give(self, by, canopy, what_it_is, use_counts, how_much=None):
-        what_it_is = words(what_it_is)
+        by, what_it_is = words(by, 60), words(what_it_is)
         if use_counts not in USE_COUNTS:
             raise Refused("How use counts is one of: " + ", ".join(USE_COUNTS))
         how_much = None if use_counts == "copied" else amount(how_much)
@@ -304,11 +316,10 @@ class Canopies:
             canopy = self.look(of)
             if replaces is not None:
                 self.of_asker(canopy, by, replaces, "asked", "agreed", "handed over")
-            self.db.execute("begin")
-            promise = self.add(of, by, "asked", will_be_true=will_be_true, replaces=replaces)
-            if replaces is not None:
-                self.add(of, by, "closed", promise=replaces, **{"as": "replaced by another promise"})
-            self.db.execute("commit")
+            with self.together():
+                promise = self.add(of, by, "asked", will_be_true=will_be_true, replaces=replaces)
+                if replaces is not None:
+                    self.add(of, by, "closed", promise=replaces, **{"as": "replaced by another promise"})
             if replaces is not None:
                 self.stop_agent(canopy, replaces)
         self.wake(of)
@@ -390,13 +401,18 @@ class Canopies:
                     self.agents[name] = None
                     self.add(name, name, "woke", promise=promise, to=to, limit=limit)
                 try:
+                    lines = [f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(at))} {by}: {tell(what, d)}\n" for _, at, by, what, d in self.rows(name)]
+                    (self.files_of(canopy) / RECORD).write_text("".join(lines), encoding="utf-8")
                     done = self.run(prompt=prompt, to=to, tools=list(canopy["resources"]), folder=self.files_of(canopy), limit=limit,
                                     step=lambda doing, used: self.step(name, promise, doing, used),
                                     started=lambda stop: self.started(name, promise, stop))
                 except Exception as e:  # whatever breaks in a run has to show in the record
                     done = {"reply": None, "used": None, "error": f"{type(e).__name__}: {e}"}
                 with self.lock:
-                    self.take(name, promise, to, limit, done)
+                    try:
+                        self.take(name, promise, to, limit, done)
+                    except Exception as e:  # without this entry the canopy would look awake for ever
+                        self.add(name, name, "slept", promise=promise, used=done["used"], failure=True, note=f"What it said broke: {type(e).__name__}: {e}")
         except BaseException:
             self.agents.pop(name, None)
             raise
@@ -430,15 +446,14 @@ class Canopies:
         elif reply:
             try:
                 entry = self.hand_over(canopy, p, reply) if reply["answer"] == "hand over" and to == "work" else self.answer(canopy, p, reply, to, limit, done["used"])
-            except (Refused, KeyError, TypeError) as e:
+            except (Refused, KeyError, TypeError, ValueError, AttributeError) as e:
                 note, failure = f"What it said didn't count: {e}", True
-        self.db.execute("begin")
-        self.add(name, name, "slept", promise=promise, used=done["used"], failure=failure, note=note)
-        if entry:
-            self.add(name, name, entry[0], promise=promise, **entry[1])
-            if entry[1].get("answer") == "no" and p["worked_out"]["standing"] == "asked":
-                self.add(name, name, "closed", promise=promise, **{"as": "answered with no"})
-        self.db.execute("commit")
+        with self.together():
+            self.add(name, name, "slept", promise=promise, used=done["used"], failure=failure, note=note)
+            if entry:
+                self.add(name, name, entry[0], promise=promise, **entry[1])
+                if entry[1].get("answer") == "no" and p["worked_out"]["standing"] == "asked":
+                    self.add(name, name, "closed", promise=promise, **{"as": "answered with no"})
 
     def answer(self, canopy, p, reply, to, limit, used):
         kind = reply["answer"]
@@ -462,9 +477,9 @@ class Canopies:
                     if asks > free + 1e-9:
                         raise Refused(f"It can't rest on {asks:g} of {name}: only {free:.3f} is free.")
                 rests_on.append({"resource": name, "how_much": asks})
-            if INTELLIGENCE not in [x["resource"] for x in rests_on]:
-                raise Refused(f"The promise has to rest on some {INTELLIGENCE}, or nobody can work on it.")
-        needs = [{"resource": words(x["resource"], 500), "how_much": x.get("how_much")} for x in reply["needs"]] if kind == "more" else []
+            if not any(x["resource"] == INTELLIGENCE and x["how_much"] >= SMALLEST for x in rests_on):
+                raise Refused(f"The promise has to rest on at least {SMALLEST} of {INTELLIGENCE}, or nobody can work on it.")
+        needs = [{"resource": words(x["resource"], 500), "how_much": amount(x["how_much"]) if x.get("how_much") else None} for x in reply["needs"]] if kind == "more" else []
         if kind == "more" and not needs:
             raise Refused("It has to say what it needs.")
         return "answered", {"answer": kind, "words": words(reply["words"]), "rests_on": rests_on, "needs": needs,
@@ -476,10 +491,11 @@ class Canopies:
             path = self.file(canopy, m["file"])
             if not path:
                 raise Refused(f"There is no file {m['file']} in the folder.")
-            has = canopy["resources"].get(m["file"])
-            if has and not has["worked_out"]["made_by"]:
-                raise Refused(f"{m['file']} is the name of another resource; the file needs another one.")
-            made.append(f"{path.relative_to(self.files_of(canopy).resolve()).as_posix()}: {words(m['what_it_is'], 500)}")
+            name = path.relative_to(self.files_of(canopy).resolve()).as_posix()
+            has = canopy["resources"].get(name)
+            if name.lower() == RECORD or has and not has["worked_out"]["made_by"]:
+                raise Refused(f"{name} is the name of another resource; the file needs another one.")
+            made.append(f"{name}: {words(m['what_it_is'], 500)}")
         if not made:
             raise Refused("Nothing was handed over: the finished work has to be in a file.")
         for x in reply["used"]:

@@ -11,6 +11,7 @@ The whole model is three things:
 | **Resource** | its owner, what it is, how use counts (used up, comes back, copied), how much |
 
 Only the **record** of each canopy is stored, and it is only added to. Everything else is worked out from it.
+The agent finds a copy of its canopy's record in `record.txt` in its folder, written anew for every run.
 
 ## Start
 

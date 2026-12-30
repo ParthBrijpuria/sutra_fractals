@@ -182,6 +182,24 @@ class Rules(Case):
         for r in canopy["resources"].values():
             self.assertEqual(set(r) - {"worked_out"}, {"owner", "what_it_is", "use_counts", "how_much"})
 
+    def test_a_yes_on_too_little_counts_as_a_failure(self):
+        c = self.open(*[{**YES, "rests_on": [{"resource": "Intelligence", "how_much": 0.01}]}] * 9)
+        _, p = self.ask(c)
+        self.assertEqual((p["worked_out"]["failures"], len(self.agent.prompts)), (3, 3))
+
+    def test_a_file_never_replaces_another_resource(self):
+        def hand_over(name):
+            def reply(folder):
+                for n in ("Intelligence", "Web"):
+                    (folder / n).write_text("x")
+                return {**DONE, "made": [{"file": name.format(folder), "what_it_is": "a trick"}]}
+            return reply
+        c = self.open(YES, hand_over("{}/Intelligence"), hand_over("./Web"), hand_over("./RECORD.txt"))
+        _, p = self.ask(c)
+        self.assertEqual((p["worked_out"]["standing"], p["worked_out"]["failures"]), ("agreed", 3))
+        self.assertGreater(self.free(c), 3)
+        self.assertEqual(c.look("Research")["resources"]["Web"]["what_it_is"][:9], "Web: sear")
+
     def test_nothing_outside_the_folder_is_handed_over(self):
         out = {**DONE, "made": [{"file": "../record.db", "what_it_is": "the record"}]}
         c = self.open(YES, out)
@@ -196,6 +214,37 @@ class Record(Case):
         for change in ("update record set by='x'", "delete from record"):
             with self.assertRaises(sqlite3.IntegrityError):
                 c.db.execute(change)
+
+    def test_a_broken_request_leaves_nothing_behind(self):
+        c = self.open()
+        before = c.rows("Research")
+        for broken in (lambda: c.start(None, "B", 1), lambda: c.start("Person", "B", 10**400), lambda: c.start("Person", "B", float("nan")),
+                       lambda: c.ask(None, "Research", "x"), lambda: c.ask("Person", "Research", "half \ud800"), lambda: c.ask("Person", "Research", "x", replaces=[]),
+                       lambda: c.give(None, "Research", "x", "copied"), lambda: c.reply(None, "Research", 1, "yes"), lambda: c.look(None), lambda: c.look(["x"])):
+            with self.assertRaises(Exception):
+                broken()
+            self.assertFalse(c.db.in_transaction)
+        with self.assertRaises(ZeroDivisionError), c.together():
+            c.add("Research", "Person", "go on", promise=1)
+            1 / 0
+        self.assertEqual(c.rows("Research"), before)
+        self.assertEqual(self.ask(c)[1]["worked_out"]["standing"], "handed over")
+
+    def test_what_the_agent_says_may_be_broken(self):
+        c = self.open(YES, {"answer": "hand over", "made": "x"}, {**DONE, "words": "half \ud800"}, [1])
+        _, p = self.ask(c)
+        self.assertEqual((p["worked_out"]["standing"], p["worked_out"]["failures"], c.look("Research")["worked_out"]["awake"]), ("agreed", 3, None))
+
+    def test_the_agent_can_read_the_whole_record_of_its_canopy_only(self):
+        c = self.open()
+        c.start("Person", "Other", 1)
+        first, _ = self.ask(c, "The first ask.")
+        c.reply("Person", "Research", first, "accept")
+        self.ask(c, "The second ask.")
+        told = (c.files_of(c.look("Research")) / "record.txt").read_text(encoding="utf-8")
+        for words in ("The first ask.", "Closed: done.", "It used 0.100", "The second ask."):
+            self.assertIn(words, told)
+        self.assertNotIn("Other", told)
 
     def test_a_hard_stop(self):
         c = self.open(start=5)
