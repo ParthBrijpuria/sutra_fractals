@@ -25,6 +25,8 @@ const amount = (what, n) => what === INTELLIGENCE ? usd(n) : String(+n.toFixed(3
 const uses = xs => xs.map(x => x.how_much ? `${x.resource} (${amount(x.resource, x.how_much)})` : x.resource).join(", ")
 const who = by => by === ME ? "You" : by
 const cut = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s
+// each canopy keeps one colour, worked out from its name; none of them is the colour of a state
+const colour = n => ["#a274ff", "#17c9d1", "#c6e52f", "#ff9142", "#e56bff", "#ffd23f"][[...n].reduce((sum, c) => (sum * 31 + c.codePointAt(0)) >>> 0, 7) % 6]
 const isOpen = p => p.worked_out.standing !== "closed"
 const fileURL = file => "/files/" + [name, ...file.split("/")].map(encodeURIComponent).join("/")
 
@@ -64,16 +66,17 @@ async function look() {
     if (e.answered) { choose(null); refused(e.message) } else $("#lost").hidden = false
   }
 }
+const latest = async () => (await theList("", 1)).canopies[0]?.name
 async function choose(n) {
   name = n; last = 0; canopy = null; record = []; from = null
   setMode(null); field.value = ""; show(null); refused(null)
   history.replaceState(null, "", n ? "#" + encodeURIComponent(n) : location.pathname)
-  $("#which span").textContent = n || "Canopy"
-  for (const s of ["#ask", "#now", "#left", "nav"]) $(s).hidden = !n
+  $("#which span").textContent = n || ""; document.body.style.setProperty("--own", colour(n || "")); lookAtAll().catch(() => {})
+  for (const s of ["#ask", "#now", "#left", "#parts"]) $(s).hidden = !n
   $("#start").hidden = !!n; document.title = n || "Canopy"
   stage()
   if (n) await look()
-  else { const names = await knock("/canopies").catch(() => []); $("#back").hidden = !names.length; $("#back").onclick = () => choose(names[0]); $("#start [name=name]").focus() }
+  else { const first = await latest().catch(() => null); $("#back").hidden = !first; $("#back").onclick = () => choose(first); $("#start [name=name]").focus() }
 }
 
 /* ---------- what a promise means for the person ---------- */
@@ -83,6 +86,7 @@ function current() {
 }
 const offered = p => isOpen(p) && p.worked_out.turn === "to" && p.worked_out.answer?.answer === "part" ? p.worked_out.answer.will_be_true : null
 const needsMe = p => isOpen(p) && p.to === ME && (p.worked_out.turn === "to" || !!p.worked_out.stuck)
+const tone = p => needsMe(p) ? "waits" : isOpen(p) ? p.worked_out.waits_for_its_turn ? "soft" : "works" : p.worked_out.closed_as === "done" ? "done" : "soft"
 function standing(p) {
   const w = p.worked_out, a = w.answer?.answer
   if (w.standing === "closed") return { done: "Done", failed: "Not kept", "let go": "Ended", "answered with no": "Said no", "replaced by another promise": "Replaced" }[w.closed_as] || w.closed_as
@@ -133,7 +137,7 @@ function draw() {
       : isOpen(p) || w.closed_as === "answered with no" || w.closed_as === "failed" && w.answer?.answer !== "yes" ? w.answer?.words : null) // an old yes says nothing about how it ended
     const made = (w.standing === "handed over" || w.closed_as === "done") && w.handover ? works(w.handover.made) : []
     n.replaceChildren(h("div.about", { tabindex: -1 }, [
-      h("p" + (needsMe(p) ? ".amber" : isOpen(p) ? ".blue" : ".soft"), {}, standing(p), h("span", { id: "clock" })),
+      h("p." + tone(p), {}, standing(p), h("span", { id: "clock" })),
       h("h1" + (title.length > 150 ? ".long" : title.length > 60 ? ".mid" : ""), {}, h("button.title", { type: "button", onclick: () => show(["promise", +id]) }, h("span", {}, title))),
       offer && h("p.dim.words", {}, (w.standing === "asked" ? "You asked: " : "It promised: ") + p.will_be_true),
       text && h("p.words", {}, text),
@@ -150,27 +154,40 @@ function clock() {
   if (e) { const s = woke ? Math.max(0, Math.round(Date.now() / 1000 - woke.at)) : 0; e.textContent = woke && current()[0] == canopy.worked_out.awake ? `, ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "" }
 }
 
+/* The ground: a current that parts around the canopy, as water does around a stone. It moves while the canopy works */
+function flow(x, y, R, L, W, H) {
+  const key = [x, y, R, W, H].join(); if (flow.key === key) return
+  flow.key = key
+  const a = R * 1.07, gap = H / 46, lines = []
+  for (let k = 0; k < 34; k++) for (const side of [-1, 1]) {
+    const s = (k + .35) * gap, d = [], end = Math.atan2(s, W * .56) // s: how far from the middle this line runs where nothing is in its way
+    const turns = Array.from({ length: 81 }, (_, i) => [Math.atan2(s, (1 - i / 40) * W * .56), end + (Math.PI - 2 * end) * i / 80]).flat().sort((a, b) => b - a) // close together far out and near the canopy
+    for (const t of turns) { const q = s / Math.sin(t) / 2, r = q + Math.sqrt(q * q + a * a); d.push(`${(x + r * Math.cos(t)).toFixed(1)} ${(y + side * r * Math.sin(t)).toFixed(1)}`) }
+    lines.push(h("path", { d: "M" + d.join("L") })); if ((k + (side > 0)) % 3 === 0) lines.push(h("path.go", { d: "M" + d.join("L"), pathLength: 1, style: `animation-delay:-${(k * 7.3 + side * 2.9 + 9) % 14}s` }))
+  }
+  $("#flow").replaceChildren(h("defs", {}, h("linearGradient", { id: "hue", gradientUnits: "userSpaceOnUse", x1: L, y1: 0, x2: L + W, y2: 0 }, ["one", "own", "two"].map((c, i) => h("stop", { offset: i / 2, "stop-color": `var(--${c})` })))), ...lines)
+}
+
 /* The canopy: every promise is a line, from the one who asks, through the canopy, back to the one who accepts */
 function stage() {
   const svg = $("#stage"), had = document.activeElement?.closest?.("#stage .hit")?.dataset.key, rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
-  const W = innerWidth - (document.body.classList.contains("side") ? $("#side").offsetWidth : 0), H = innerHeight, x = W / 2, y = H * .445, R = Math.min(H * .335, W * (side ? .25 : .29)), out = Math.min(R * 1.38, W / 2 - 3 * rem), me = 1.45 * rem
+  const L = $("#list").offsetWidth, W = innerWidth - L - (side ? $("#side").offsetWidth : 0), H = innerHeight, x = L + W / 2, y = H * .445, R = Math.min(H * .335, W * (side ? .25 : .29)), out = Math.min(R * 1.38, W / 2 - 3 * rem), me = 1.45 * rem
   svg.setAttribute("viewBox", `0 0 ${innerWidth} ${H}`)
   const now = performance.now(), sync = s => `animation-delay:-${now % (s * 1000)}ms` // drawing again must not restart the motion
   const curve = (a, b, c, d) => `M${a} ${b}C${(a + c) / 2} ${b} ${(a + c) / 2} ${d} ${c} ${d}`
   const path = (d, stroke, more = {}) => h("path", { d, fill: "none", stroke, "stroke-width": 1.2, ...more })
-  const names = [], all = [h("defs", {},
-    h("linearGradient", { id: "body", x1: 0, y1: 0, x2: 0, y2: 1 }, h("stop", { offset: 0, "stop-color": "#17181b" }), h("stop", { offset: .5, "stop-color": "#08080a" }), h("stop", { offset: 1, "stop-color": "#020202" })),
-    h("linearGradient", { id: "rim", x1: 0, y1: 0, x2: 0, y2: 1 }, h("stop", { offset: 0, "stop-color": "#9a9a9a" }), h("stop", { offset: 1, "stop-color": "#303030" })),
-    ...[["blue", "#5eb0ff"], ["amber", "#ffc163"]].map(([id, c]) => h("radialGradient", { id }, h("stop", { offset: 0, "stop-color": c, "stop-opacity": .45 }), h("stop", { offset: 1, "stop-color": c, "stop-opacity": 0 }))))]
-  const [id, p] = canopy ? current() : [], w = p?.worked_out, open = p && isOpen(p), mine = p && needsMe(p), awake = canopy?.worked_out.awake, C = mine ? "#ffc163" : "#5eb0ff"
+  const names = [], all = [h("defs", {}, h("linearGradient", { id: "rim", x1: 0, y1: 0, x2: 0, y2: 1 }, h("stop", { offset: 0, "stop-color": "var(--own)" }), h("stop", { offset: 1, "stop-color": "color-mix(in srgb, var(--own) 38%, #050505)" })))]
+  const [id, p] = canopy ? current() : [], w = p?.worked_out, open = p && isOpen(p), mine = p && needsMe(p), awake = canopy?.worked_out.awake, C = mine ? "var(--waits)" : "var(--works)"
   const hit = (key, label, open, ...kids) => { const e = h("g.hit", { tabindex: 0, role: "button", "aria-label": label, "data-key": key, onclick: open, onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open() } } }, ...kids); e.dataset.tip = label; return e }
 
-  if (mine || awake) all.push(h("circle" + (awake ? ".beat" : ""), { cx: x, cy: y, r: R + 4, fill: "none", stroke: C, "stroke-width": 26, "stroke-opacity": .16, style: `filter:blur(20px);${sync(2.4)}` }))
-  all.push(h("circle", { cx: x, cy: y, r: R, fill: "url(#body)", stroke: mine ? C : "url(#rim)", "stroke-width": mine ? 2 : 1.6, "stroke-dasharray": canopy ? null : "3 7" }))
+  all[0].append(h("radialGradient", { id: "glow" }, h("stop", { offset: 0, "stop-color": C, "stop-opacity": .55 }), h("stop", { offset: 1, "stop-color": C, "stop-opacity": 0 })))
+  flow(x, y, R, L, W, H); $("#flow").classList.toggle("on", !!awake)
+  all.push(h("circle", { cx: x, cy: y, r: R, fill: "#000", stroke: "url(#rim)", "stroke-width": 2, "stroke-dasharray": canopy ? null : "3 7" }))
   if (awake) all.push(h("g.turn", { style: `transform-origin:${x}px ${y}px;${sync(6)}` }, Array.from({ length: 48 }, (_, i) => { // an arc that fades out behind its tip
-    const a = i / 48 * 3.8, b = (i + 1.1) / 48 * 3.8, q = t => `${x + R * Math.cos(t)} ${y + R * Math.sin(t)}`; return path(`M${q(a)}A${R} ${R} 0 0 1 ${q(b)}`, C, { "stroke-width": 2.4, "stroke-opacity": (i / 48) ** 2 }) })))
+    const a = i / 48 * 3.8, b = (i + 1.1) / 48 * 3.8, q = t => `${x + R * Math.cos(t)} ${y + R * Math.sin(t)}`; return path(`M${q(a)}A${R} ${R} 0 0 1 ${q(b)}`, C, { "stroke-width": 3.2, "stroke-opacity": (i / 48) ** 2 }) })))
 
   if (canopy) {
+    const kept = "color-mix(in srgb, var(--own) 55%, #0a0a0a)"
     const list = Object.entries(canopy.promises), waiting = list.filter(([, q]) => q.worked_out.waits_for_its_turn)
     const before = list.filter(([i, q]) => i !== id && !isOpen(q) && !q.worked_out.closed_as.startsWith("replaced")).reverse().slice(0, 10) // older ones are in the list of promises
     const step = Math.min(.17, .54 / Math.ceil(before.length / 2 || 1)) * R
@@ -178,8 +195,8 @@ function stage() {
       const Y = y + (k % 2 ? 1 : -1) * Math.ceil((k + 1) / 2) * step, done = q.worked_out.closed_as === "done", made = done ? q.worked_out.handover.made : [], size = Math.min(4, step * .3)
       all.push(hit("p" + i, `${standing(q)}: ${cut(q.will_be_true, 300)}`, () => show(["promise", +i]),
         path(curve(x - R, y, x, Y) + (done ? curve(x, Y, x + R, y) : ""), "transparent", { "stroke-width": Math.min(18, step * .9) }),
-        h("path.lit", { d: curve(x - R, y, x, Y), fill: "none", stroke: "#4a4a4a", "stroke-width": 1.1 }), done && h("path.lit", { d: curve(x, Y, x + R, y), fill: "none", stroke: "#4a4a4a", "stroke-width": 1.1 }),
-        done ? made.slice(0, 5).map((_, j) => h("path.gem", { d: `M${x + j * size * 3} ${Y - size * 1.4}l${size * 1.4} ${size * 1.4}l${-size * 1.4} ${size * 1.4}l${-size * 1.4} ${-size * 1.4}z`, fill: "#d0d0d0" })) : h("circle.lit", { cx: x, cy: Y, r: size, fill: "#0a0a0a", stroke: "#8a8a8a" })))
+        h("path.lit", { d: curve(x - R, y, x, Y), fill: "none", stroke: done ? kept : "#4a4a4a", "stroke-width": 1.1 }), done && h("path.lit", { d: curve(x, Y, x + R, y), fill: "none", stroke: kept, "stroke-width": 1.1 }),
+        done ? made.slice(0, 5).map((_, j) => h("path.gem", { d: `M${x + j * size * 3} ${Y - size * 1.4}l${size * 1.4} ${size * 1.4}l${-size * 1.4} ${size * 1.4}l${-size * 1.4} ${-size * 1.4}z`, fill: "var(--own)" })) : h("circle.lit", { cx: x, cy: Y, r: size, fill: "#0a0a0a", stroke: "#8a8a8a" })))
       if (step > rem * 1.6) names.push(h("text", { x: x + (Math.min(5, made.length || 1) - 1) * size * 3 + 14, y: Y - 7, style: "text-anchor:start;font-size:.8rem;pointer-events:none" }, cut(done ? handle(made[0]) + (made.length > 1 ? ` +${made.length - 1}` : "") : standing(q), Math.floor(R * .62 / (rem * .45)))))
     })
 
@@ -190,18 +207,18 @@ function stage() {
     const spot = k => { const a = Math.PI / 2 + (places > 1 ? spread * (.5 - k / (places - 1)) : 0); return [x + R * .83 * Math.cos(a), y + R * .83 * Math.sin(a)] }
     const px = !p ? x : w.standing === "handed over" ? x + R : w.standing === "asked" && open ? x - R : x
     shown.forEach((r, k) => { const [X, Y] = spot(k), n = handle(r.what_it_is), on = rests.has(n)
-      if (on && px === x) all.push(path(`M${x} ${y + 8}C${x} ${y + R * .45} ${X} ${y + R * .4} ${X} ${Y - 6}`, C, { "stroke-opacity": .4, "stroke-dasharray": "2 5" }))
-      all.push(hit("r" + n, cut(r.what_it_is, 300) + (r.how_much != null ? `. ${amount(n, r.how_much - r.worked_out.used)} left` : ""), () => show(["resource", n]), h("circle", { cx: X, cy: Y, r: 15, fill: "transparent" }), h("circle.lit.ring", { cx: X, cy: Y, r: 4.5, fill: "#0a0a0a", stroke: on ? "#fff" : "#7a7a7a", "stroke-width": 1.5 }), h("text", { x: X, y: Y + 1.25 * rem, style: "font-size:.8rem" + (on ? ";fill:#ededed" : "") }, cut(n, 13)))) })
+      if (on && px === x) all.push(path(`M${x} ${y + 8}C${x} ${y + R * .45} ${X} ${y + R * .4} ${X} ${Y - 6}`, "var(--own)", { "stroke-opacity": .6, "stroke-dasharray": "2 5" }))
+      all.push(hit("r" + n, cut(r.what_it_is, 300) + (r.how_much != null ? `. ${amount(n, r.how_much - r.worked_out.used)} left` : ""), () => show(["resource", n]), h("circle", { cx: X, cy: Y, r: 15, fill: "transparent" }), h("circle.lit.ring", { cx: X, cy: Y, r: 4.5, fill: "#0a0a0a", stroke: on ? "var(--own)" : "#7a7a7a", "stroke-width": 1.5 }), h("text", { x: X, y: Y + 1.25 * rem, style: "font-size:.8rem" + (on ? ";fill:#ededed" : "") }, cut(n, 13)))) })
     if (has.length > 5) { const [X, Y] = spot(places - 1); all.push(hit("more", `${has.length - 4} more resources`, () => show(["resources"]), h("circle", { cx: X, cy: Y, r: 15, fill: "transparent" }), h("text", { x: X, y: Y + 5 }, `+${has.length - 4}`))) }
 
     if (p) {
-      const quiet = "#333", lit = open ? C : "#cfcfcf", done = w.closed_as === "done", stop = open ? px : done ? x + out - me : x
+      const quiet = "#333", done = w.closed_as === "done", lit = open ? C : done ? "var(--done)" : "#8f8f8f", stop = open ? px : done ? x + out - me : x
       const run = open && (awake || mine) && !still.matches
       const bits = [path(`M${x - out + me} ${y}H${x + out - me}`, "transparent", { "stroke-width": 26 }), open || done ? path(`M${stop} ${y}H${x + out - me}`, quiet, { "stroke-dasharray": "2 5" }) : null, path(`M${x - out + me} ${y}H${stop}`, lit, { "stroke-width": 1.8, "stroke-opacity": run ? .45 : 1, class: "lit" })]
-      if (run && awake) bits.push(h("path.run", { d: `M${x - out + me} ${y}H${stop}`, pathLength: 1, fill: "none", stroke: "#cfe6ff", "stroke-width": 1.8, "stroke-dasharray": ".12 1.13", style: sync(2.6) }))
-      if (open) bits.push(h("g.point", {}, h("circle" + (awake ? ".beat" : ""), { cx: px, cy: y, r: 3.2 * rem, fill: mine ? "url(#amber)" : "url(#blue)", style: sync(2.4) }), h("circle.ring", { cx: px, cy: y, r: 7, fill: "#fff", stroke: C, "stroke-width": 3 })))
+      if (run && awake) bits.push(h("path.run", { d: `M${x - out + me} ${y}H${stop}`, pathLength: 1, fill: "none", stroke: "#fff", "stroke-width": 1.8, "stroke-dasharray": ".12 1.13", style: sync(2.6) }))
+      if (open) bits.push(h("g.point", {}, h("circle" + (awake ? ".beat" : ""), { cx: px, cy: y, r: 3.2 * rem, fill: "url(#glow)", style: sync(2.4) }), h("circle.ring", { cx: px, cy: y, r: 7, fill: "#fff", stroke: C, "stroke-width": 3 })))
       if (!open && !done) bits.push(h("circle", { cx: x, cy: y, r: 5, fill: "#0a0a0a", stroke: "#cfcfcf", "stroke-width": 1.5 }))
-      if (w.handover && (done || w.standing === "handed over")) w.handover.made.slice(0, 5).forEach((_, j, a) => bits.push(h("path", { d: `M${x + (j - (a.length - 1) / 2) * 20} ${y - 8}l8 8l-8 8l-8-8z`, fill: "#fff" })))
+      if (w.handover && (done || w.standing === "handed over")) w.handover.made.slice(0, 5).forEach((_, j, a) => bits.push(h("path", { d: `M${x + (j - (a.length - 1) / 2) * 20} ${y - 8}l8 8l-8 8l-8-8z`, fill: "var(--own)" })))
       all.push(hit("p" + id, `${standing(p)}: ${cut(p.will_be_true, 300)}`, () => show(["promise", +id]), bits))
     }
     waiting.slice(0, 6).forEach(([i, q], k) => all.push(hit("p" + i, `Waits for its turn: ${cut(q.will_be_true, 300)}`, () => show(["promise", +i]), h("circle", { cx: x - out, cy: y - 2.9 * rem - k * 1.3 * rem, r: 9, fill: "transparent" }), h("circle.lit.ring", { cx: x - out, cy: y - 2.9 * rem - k * 1.3 * rem, r: 4.5, fill: "#0a0a0a", stroke: "#a1a1a1", "stroke-width": 1.5 }))))
@@ -219,7 +236,7 @@ function show(what) {
   const back = document.activeElement
   if (what && !side) show.back = back
   side = what; document.body.classList.toggle("side", !!what); $("#side").hidden = !what
-  for (const b of document.querySelectorAll("nav button")) b.ariaPressed = b.dataset.show === what?.[0]
+  for (const b of document.querySelectorAll("#parts button")) b.ariaPressed = b.dataset.show === what?.[0]
   if (canopy) { draw(); panel(true) }
   if (what) { $("#side").scrollTop = 0; $("#side").focus({ preventScroll: true }) } else if (show.back?.isConnected) { show.back.focus(); show.back = null }
 }
@@ -235,7 +252,7 @@ function panel(fresh) {
   if (kind === "record") {
     if (!fresh && e.querySelector("ol")?.dataset.of === name) { const o = e.querySelector("ol"), n = +o.dataset.last; o.prepend(...record.filter(r => r.id > n).reverse().map(entry)); o.dataset.last = last; return }
     kids = [top("Record, newest first"), h("ol", { "data-last": last, "data-of": name }, record.toReversed().map(entry))]
-  } else if (kind === "promises") kids = [top("Promises, newest first"), list(Object.entries(canopy.promises).reverse().map(([i, p]) => h("li", {}, h("button", { type: "button", onclick: () => show(["promise", +i]) }, h("b", {}, p.will_be_true), h("small" + (needsMe(p) ? ".amber" : ""), {}, standing(p))))), "Nothing promised yet.")]
+  } else if (kind === "promises") kids = [top("Promises, newest first"), list(Object.entries(canopy.promises).reverse().map(([i, p]) => h("li", {}, h("button", { type: "button", onclick: () => show(["promise", +i]) }, h("b", {}, p.will_be_true), h("small." + tone(p), {}, standing(p))))), "Nothing promised yet.")]
   else if (kind === "resources") kids = [top("Resources"), list(Object.values(canopy.resources).map(r => { const n = handle(r.what_it_is), l = r.worked_out
     return h("li", {}, h("button", { type: "button", onclick: () => show(["resource", n]) }, h("b", {}, n), h("small", {}, r.how_much != null ? `${amount(n, r.how_much - l.used)} left of ${amount(n, r.how_much)}` : more(r.what_it_is) || "There"))) }), "Nothing here."), h("div.row", { style: "margin-top:1.4rem" }, h("button", { type: "button", onclick: () => openGive() }, "Give"))]
   else if (kind === "promise") {
@@ -297,15 +314,33 @@ gf.onsubmit = async e => {
   if (await act("/give", { canopy: name, what_it_is: other ? g("what_it_is").value : INTELLIGENCE, use_counts: counts, how_much: counts === "copied" ? null : +g("how_much").value }, told)) give.close()
 }
 
-for (const b of document.querySelectorAll("nav button")) b.onclick = () => show(side?.[0] === b.dataset.show ? null : [b.dataset.show])
-$("#menu").addEventListener("beforetoggle", async e => {
-  if (e.newState !== "open") return
-  const pick = n => h("button", { type: "button", onclick: () => { $("#menu").hidePopover(); choose(n) } }, n || "New canopy")
-  const names = await knock("/canopies").catch(() => []); if (name && !names.includes(name)) names.unshift(name)
-  $("#menu").replaceChildren(...names.map(n => pick(n)), pick(null))
-})
+for (const b of document.querySelectorAll("#parts button")) b.onclick = () => show(side?.[0] === b.dataset.show ? null : [b.dataset.show])
+
+/* ---------- the list of canopies ---------- */
+let most = 50 // so many names are loaded
+let wide = localStorage.getItem("list") ? localStorage.getItem("list") === "open" : innerWidth >= 1200
+function fold() { document.body.classList.toggle("list", wide); $("#fold").ariaExpanded = wide; stage() }
+$("#fold").onclick = () => { wide = !wide; localStorage.setItem("list", wide ? "open" : "folded"); fold(); lookAtAll().catch(() => {}) }
+$("#new").onclick = () => choose(null)
+const theList = (has, most) => knock(`/list?for=${ME}&has=${encodeURIComponent(has)}&most=${most}`)
+async function lookAtAll() {
+  if (!wide) return
+  const has = $("#find").value.trim(), got = await theList(has, most)
+  if (has === $("#find").value.trim()) list(got.canopies, got.more, has)
+}
+$("#find").oninput = () => { most = 50; lookAtAll().catch(() => {}) }
+function list(rows, more, has) {
+  const box = $("#list div"), now = JSON.stringify([rows, more, has, name]), held = box.contains(document.activeElement) ? document.activeElement.textContent : null
+  if (list.now === now) return
+  list.now = now; $("#find").hidden = !has && !more && rows.length < 9
+  box.replaceChildren(...[["waits", "Wait for you"], ["works", "At work"], ["sleeps", "Asleep"]].flatMap(([state, title]) => {
+    const some = rows.filter(r => r.state === state)
+    return some.length ? [h("h2." + state, {}, title), h("ul", {}, some.map(r => h("li", {}, h("button." + state, { type: "button", title: r.name, style: `--own:${colour(r.name)}`, "aria-current": r.name === name && "true", onclick: () => r.name !== name && choose(r.name) }, h("span", {}, r.name)))))] : []
+  }), more ? h("button", { type: "button", onclick: () => { most += 50; lookAtAll().catch(() => {}) } }, "Show more") : "", rows.length || !has ? "" : h("p.dim", {}, "No canopy has this in its name."))
+  if (held) [...box.querySelectorAll("button")].find(b => b.textContent === held)?.focus()
+}
 addEventListener("keydown", e => {
-  if (e.key === "Escape" && !give.open && !$("#menu").matches(":popover-open")) mode ? setMode(null) : side && show(null)
+  if (e.key === "Escape" && !give.open) mode ? setMode(null) : side && show(null)
   if (e.key === "/" && !e.target.closest("input, textarea, select") && name) { e.preventDefault(); field.focus() }
 })
 const tip = $("#tip")
@@ -319,10 +354,11 @@ $("#stage").addEventListener("focusin", e => e.target.matches(":focus-visible") 
 addEventListener("resize", stage)
 
 ;(async () => {
-  let names; for (;;) { try { names = await knock("/canopies"); break } catch { $("#lost").hidden = false; await new Promise(r => setTimeout(r, 1000)) } }
+  let first; for (;;) { try { first = await latest(); break } catch { $("#lost").hidden = false; await new Promise(r => setTimeout(r, 1000)) } }
   $("#lost").hidden = true
   let wanted = null; try { wanted = decodeURIComponent(location.hash.slice(1)) } catch { /* not one of our links */ }
-  await choose(wanted || names[0] || null)
+  fold(); await choose(wanted || first || null)
+  setInterval(() => lookAtAll().catch(() => {}), 2000)
   setInterval(clock, 1000)
   for (;;) { await new Promise(r => setTimeout(r, 1000)); await look().catch(console.error) }
 })()

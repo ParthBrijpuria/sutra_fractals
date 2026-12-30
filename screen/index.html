@@ -5,16 +5,17 @@
 <meta name="color-scheme" content="dark">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'">
 <title>Canopy</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23111' stroke='%235eb0ff' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23111' stroke='%23a274ff' stroke-width='3'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/screen/screen.css">
 
+<svg id="flow" aria-hidden="true"></svg>
 <svg id="stage" role="group" aria-label="The canopy"></svg>
 
 <header>
-  <button id="which" popovertarget="menu" aria-label="Choose a canopy"><span></span><svg width="10" height="6" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m1 1 4 4 4-4"/></svg></button>
-  <nav aria-label="What is in it"><button data-show="promises">Promises</button><button data-show="resources">Resources</button><button data-show="record">Record</button></nav>
+  <div id="which"><button type="button" id="fold" aria-label="List of canopies" aria-controls="list"><svg width="18" height="16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1" y="1" width="16" height="14" rx="3"/><path d="M6.5 1v14"/></svg></button><span></span></div>
+  <nav id="parts" aria-label="What is in it"><button data-show="promises">Promises</button><button data-show="resources">Resources</button><button data-show="record">Record</button></nav>
 </header>
-<div id="menu" popover></div>
+<nav id="list" aria-label="Canopies"><button type="button" id="new">New canopy</button><input id="find" type="search" placeholder="Find" aria-label="Find a canopy by a part of its name" autocomplete="off" hidden><div></div></nav>
 <p id="lost" role="status" hidden>The program doesn't answer. Trying again…</p>
 
 <form id="start" hidden>
