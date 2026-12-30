@@ -104,7 +104,7 @@ function actions(id, p) { // [label, what it does, is it the main one]
     if (!needs.length) out.push(["Give more", () => openGive(), main])
   }
   if (w.waits_for_its_turn) ;
-  else if (w.stuck) { const empty = !w.stuck.includes("failed"); give(empty); out.push(["Go on", () => reply(+id, "go on"), !empty], less) }
+  else if (w.stuck) { const failed = w.stuck.includes("failed"); give(!failed); if (failed) out.push(["Go on", () => reply(+id, "go on"), true]); out.push(less) }
   else if (w.standing === "handed over") out.push(["Accept", () => reply(+id, "accept"), true], ["Send back", () => setMode({ label: "Send it back", hint: "What has to change?", send: t => reply(+id, "send back", t) })])
   else if (w.turn === "to") { if (w.standing === "asked" && a?.answer === "part") out.push(["Yes, do that", () => reply(+id, "yes"), true]); give(!out.length); out.push(less) }
   out.push(["End it", () => reply(+id, "end")])
