@@ -143,35 +143,39 @@ function draw() {
   $("#ask textarea").placeholder = mode?.hint || (p ? "Ask for the next thing" : `Ask ${cut(name, 30)} for anything`)
   document.title = (p && needsMe(p) ? "Needs you: " : "") + name
   const said = p ? `${standing(p)}: ${cut(p.will_be_true, 120)}` : ""; if ($("#said").textContent !== said) $("#said").textContent = said // read aloud only when it changes
-  if (!p) n.replaceChildren(h("h1", {}, "Nothing promised yet"))
+  if (!p) n.replaceChildren()
   else {
     const offer = offered(p), title = offer || p.will_be_true
     const step = canopy.worked_out.awake === +id && record.findLast(r => r.what === "step" && r.promise === +id && r.id > record.findLast(q => q.what === "woke").id)
     const text = w.stuck || (w.standing === "handed over" || w.closed_as === "done" ? w.handover?.words : isOpen(p) && w.turn === "from" ? step?.words
       : isOpen(p) || w.closed_as === "answered with no" || w.closed_as === "failed" && w.answer?.answer !== "yes" ? w.answer?.words : null) // an old yes says nothing about how it ended
     const made = (w.standing === "handed over" || w.closed_as === "done") && w.handover ? works(w.handover.made) : []
-    n.replaceChildren(h("div.about", { tabindex: -1 }, [
-      h("p." + tone(p), {}, standing(p), h("span", { id: "clock" })),
-      h("h1" + (title.length > 150 ? ".long" : title.length > 60 ? ".mid" : ""), {}, h("button.title", { type: "button", onclick: () => show(["promise", +id]) }, h("span", {}, title))),
+    const mine = needsMe(p), all = () => show(["promise", +id])
+    n.className = mine ? "mine" : ""
+    n.replaceChildren(icon(id, p), h("div.about", { tabindex: -1 },
+      h("h1", {}, h("button.title", { type: "button", onclick: all }, title)),
+      h("p.state", {}, h("span." + tone(p), {}, standing(p)), h("span", { id: "clock" }), !mine && text && h("span.step" + (step ? ".now" : ""), { title: text }, text)),
       offer && h("p.dim.words", {}, (w.standing === "asked" ? "You asked: " : "It promised: ") + p.will_be_true),
-      text && h("p.words", {}, text),
-      made.slice(0, 3), made.length > 3 && h("button.link", { type: "button", onclick: () => show(["promise", +id]) }, `and ${made.length - 3} more`)]), buttons(id, p) || "")
+      mine && text && h("p.words", {}, text)),
+      h("div.does", {}, made.slice(0, 3), made.length > 3 && h("button.link", { type: "button", onclick: all }, `and ${made.length - 3} more`), buttons(id, p)))
   }
   if (at) [...n.querySelectorAll("button, a")].find(b => b.textContent === at)?.focus()
   const r = canopy.resources[INTELLIGENCE], l = r.worked_out
-  $("#left").replaceChildren(h("b", {}, usd(r.how_much - l.used)), h("p.soft", {}, `left of ${usd(r.how_much)}`), l.held > .005 && h("p.dim", {}, `${usd(l.held)} of it held`) || "", h("div.row", {}, h("button", { type: "button", onclick: () => openGive() }, "Give")))
-  n.hidden = side?.[0] === "promise" && side[1] === +id // the panel says the same, and more
+  const says = `${usd(r.how_much - l.used)} left of ${usd(r.how_much)}` + (l.held > .005 ? `, ${usd(l.held)} of it held` : ""), arc = (n, c) => h("circle", { cx: 10, cy: 10, r: 8, pathLength: 100, "stroke-dasharray": `${Math.max(0, Math.min(100, n / (r.how_much || 1) * 100))} 100`, stroke: c })
+  $("#left").replaceChildren(h("button", { type: "button", title: `${says}. Give more`, "aria-label": `Intelligence: ${says}. Give more`, onclick: () => openGive() },
+    h("svg", { viewBox: "0 0 20 20", "aria-hidden": "true" }, arc(r.how_much || 1, "#333"), arc(r.how_much - l.used, "#8a8a8a"), arc(l.free, "#fff")), usd(r.how_much - l.used), h("span", {}, " left")))
+  n.hidden = !p || side?.[0] === "promise" && side[1] === +id // the panel says the same, and more
   clock(); stage(); panel()
 }
 function clock() {
   const e = $("#clock"), woke = canopy?.worked_out.awake && record.findLast(r => r.what === "woke")
-  if (e) { const s = woke ? Math.max(0, Math.round(Date.now() / 1000 - woke.at)) : 0; e.textContent = woke && current()[0] == canopy.worked_out.awake ? `, ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "" }
+  if (e) { const s = woke ? Math.max(0, Math.round(Date.now() / 1000 - woke.at)) : 0; e.textContent = woke && current()[0] == canopy.worked_out.awake ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "" }
 }
 
 /* The canopy: every promise is a line, from the one who asks, through the canopy, back to the one who accepts */
 function stage() {
   const svg = $("#stage"), had = document.activeElement?.closest?.("#stage .hit")?.dataset.key, rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
-  const L = $("#list").offsetWidth, W = innerWidth - L - (side ? $("#side").offsetWidth : 0), H = innerHeight, x = L + W / 2, y = H * .445, R = Math.min(H * .335, W * (side ? .25 : .29)), out = Math.min(R * 1.38, W / 2 - 3 * rem), me = 1.45 * rem
+  const L = $("#list").offsetWidth, W = innerWidth - L - (side ? $("#side").offsetWidth : 0), H = innerHeight, x = L + W / 2, top = 4.6 * rem, room = H - $("#now").offsetHeight - 6.7 * rem - top, y = top + room / 2, R = Math.max(90, Math.min(room / 2, H * .37, W * (side ? .25 : .29))), out = Math.min(R * 1.38, W / 2 - 3 * rem), me = 1.45 * rem
   $("#fold").ariaExpanded = L > 0
   svg.setAttribute("viewBox", `0 0 ${innerWidth} ${H}`)
   const now = performance.now(), sync = s => `animation-delay:-${now % (s * 1000)}ms` // drawing again must not restart the motion
@@ -200,7 +204,7 @@ function stage() {
     all.push(...names)
     const has = Object.values(canopy.resources).filter(r => !r.worked_out.made_by), rests = new Set(open ? p.rests_on.map(r => r.resource) : [])
     has.sort((a, b) => rests.has(handle(b.what_it_is)) - rests.has(handle(a.what_it_is)))
-    const shown = has.slice(0, has.length > 5 ? 4 : 5), places = shown.length + (has.length > 5), spread = Math.max(Math.min(1.5, .36 * (places - 1)), 3.4 * rem / (R * .83) * (places - 1)) // in a small circle the names need more of it
+    const shown = has.slice(0, has.length > 5 ? 4 : 5), places = shown.length + (has.length > 5), spread = Math.max(Math.min(1.5, .36 * (places - 1)), 3.8 * rem / (R * .83) * (places - 1)) // in a small circle the names need more of it
     const spot = k => { const a = Math.PI / 2 + (places > 1 ? spread * (.5 - k / (places - 1)) : 0); return [x + R * .83 * Math.cos(a), y + R * .83 * Math.sin(a)] }
     const px = !p ? x : w.standing === "handed over" ? x + R : w.standing === "asked" && open ? x - R : x
     shown.forEach((r, k) => { const [X, Y] = spot(k), n = handle(r.what_it_is), on = rests.has(n)
