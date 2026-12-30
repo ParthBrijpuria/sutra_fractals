@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Canopy</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='7' fill='%23cfe3d6' stroke='%23195c46' stroke-width='1.5'/></svg>">
+<style>
+:root { --ink:#14302a; --soft:#557069; --line:#c9d6cf; --ground:#edf2ef; --paper:#fff; --leaf:#195c46; --inside:#dcebe1; --turn:#b4500b; --turn-bg:#fdf0e2; --bad:#a3262a; }
+* { box-sizing:border-box }
+body { margin:0; background:var(--ground); color:var(--ink); font:16px/1.5 "Segoe UI",system-ui,sans-serif }
+h1,h2,h3,p { margin:0 }
+h2 { font-size:1.25rem; line-height:1.3; text-wrap:balance }
+header { display:flex; flex-wrap:wrap; gap:.75rem 1.25rem; align-items:center; padding:.9rem 1.5rem; border-bottom:1px solid var(--line); background:var(--paper) }
+header h1 { font-size:1.15rem; margin-right:auto; overflow-wrap:anywhere }
+main { display:grid; grid-template-columns:minmax(230px,300px) minmax(380px,1fr) minmax(320px,430px); gap:1.5rem; padding:1.5rem; max-width:1560px; margin:auto; align-items:start }
+#record { grid-column:1/-1 }
+@media (max-width:1150px) { main { grid-template-columns:minmax(230px,300px) 1fr } #promise { grid-column:1/-1 } }
+@media (max-width:760px) { main { grid-template-columns:1fr; padding:1rem } }
+.box { background:var(--paper); border:1px solid var(--line); border-radius:12px; padding:1.1rem 1.25rem }
+.turn { background:var(--turn-bg); border-color:#e8b98a }
+.turn h2 { color:var(--turn) }
+label { display:block; font-weight:600; font-size:.9rem; margin:.7rem 0 .25rem }
+input,textarea,select { width:100%; font:inherit; color:inherit; background:#fff; border:1px solid #8fa69c; border-radius:8px; padding:.5rem .65rem }
+textarea { resize:vertical; min-height:5.5rem }
+button { font:inherit; font-weight:600; color:var(--leaf); background:#fff; border:1px solid var(--leaf); border-radius:8px; padding:.45rem .9rem; cursor:pointer; min-height:40px }
+button.main { color:#fff; background:var(--leaf) }
+button:hover { box-shadow:0 0 0 3px #195c4622 }
+button.end { color:var(--bad); border-color:var(--bad) }
+:focus-visible { outline:3px solid #2a7fd4; outline-offset:2px }
+.row { display:flex; flex-wrap:wrap; gap:.6rem; margin-top:.8rem; align-items:end }
+.row > label { flex:1 1 7rem; margin:0 }
+dl { margin:1rem 0 0; display:grid; grid-template-columns:5.5rem 1fr; gap:.65rem .9rem }
+dt { color:var(--soft); font-weight:600; font-size:.9rem; padding-top:.08rem }
+dd { margin:0; overflow-wrap:anywhere; white-space:pre-line }
+.long { max-height:9.5rem; overflow:auto }
+small,.soft { color:var(--soft); font-size:.9rem }
+#who { text-align:center; margin-bottom:.6rem }
+#who svg { width:64px; height:64px }
+#stage svg { width:100%; max-height:76vh; display:block }
+#stage text { fill:var(--ink); font-size:14px; text-anchor:middle; pointer-events:none }
+#stage .words { height:100%; display:flex; flex-direction:column; justify-content:center; text-align:center; font-size:14px; line-height:1.3; overflow:hidden; pointer-events:none }
+#stage .words b { font-size:13px } #stage .words span { display:-webkit-box; -webkit-line-clamp:5; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere }
+.thing { cursor:pointer } .thing:hover circle:first-of-type { stroke-width:3.5 }
+@keyframes breathe { 50% { stroke-opacity:.25 } } .awake { animation:breathe 1.8s ease-in-out infinite }
+@media (prefers-reduced-motion:reduce) { .awake { animation:none } }
+#record ol { list-style:none; margin:.7rem 0 0; padding:0; max-height:26rem; overflow:auto }
+#record li { display:grid; grid-template-columns:4.7rem 7rem 1fr; gap:.8rem; padding:.4rem 0; border-top:1px solid #e6ede9; font-size:.94rem }
+#record li > * { overflow-wrap:anywhere; white-space:pre-line } #record li.step { color:var(--soft) }
+#record time { font-variant-numeric:tabular-nums; color:var(--soft) }
+dialog { border:0; border-radius:14px; padding:1.4rem 1.6rem; width:min(720px,94vw); color:var(--ink); box-shadow:0 20px 60px #0005 }
+dialog::backdrop { background:#0f2620aa }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; background:var(--ground); border-radius:8px; padding:.9rem; max-height:45vh; overflow:auto; font:.94rem/1.5 "Segoe UI",system-ui,sans-serif }
+#refused { position:fixed; bottom:1rem; left:50%; transform:translateX(-50%); background:var(--bad); color:#fff; border-radius:8px; padding:.7rem 1.1rem; max-width:90vw; z-index:9 }
+[hidden] { display:none!important }
+</style>
+<header>
+  <h1 id="name">Canopy</h1>
+  <label style="margin:0;display:flex;gap:.6rem;align-items:center">Canopy <select id="which" style="width:auto;max-width:16rem"></select></label>
+  <button id="new">Start a new canopy</button>
+</header>
+<main hidden>
+  <section id="person">
+    <div id="who"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="21" r="11" fill="#b4500b"/><path d="M10 58c0-14 10-22 22-22s22 8 22 22z" fill="#b4500b"/></svg><div><b>You</b>, outside the canopy</div></div>
+    <form id="ask" class="box">
+      <label for="words" style="margin-top:0">What do you ask for?</label>
+      <textarea id="words" required placeholder="Anything, in your own words"></textarea>
+      <div class="row"><button class="main">Ask</button></div>
+    </form>
+    <details class="box" style="margin-top:1rem"><summary><b>Give it a resource</b></summary>
+      <form id="give">
+        <label for="g-what">What it is</label><textarea id="g-what" required placeholder="Name: what it is and how it helps" style="min-height:4rem"></textarea>
+        <label for="g-counts">How use counts</label>
+        <select id="g-counts"><option value="copied">copied: using it takes nothing away</option><option value="used up">used up: what is used is gone</option><option value="comes back">comes back: free again after the promise</option></select>
+        <div id="g-amount" hidden><label for="g-much">How much</label><input id="g-much" type="number" min="0" step="any"></div>
+        <div class="row"><button>Give</button></div>
+      </form>
+    </details>
+  </section>
+  <section id="stage" aria-label="The canopy"></section>
+  <section id="promise" class="box" aria-live="polite"><h2 id="p-head"></h2><dl id="p-rows"></dl><div id="p-do"></div></section>
+  <section id="record" class="box"><h2>Record</h2><small>Everything that happened in this canopy, the newest first. Nothing is ever removed.</small><ol></ol></section>
+</main>
+<dialog id="details"></dialog>
+<dialog id="start"><form>
+  <h2>Start a canopy</h2>
+  <p class="soft">A canopy can promise and own things. You give it intelligence; then you ask it for anything.</p>
+  <label for="s-name">Name</label><input id="s-name" required maxlength="60">
+  <label for="s-much">Intelligence: how much AI use it gets, in US dollars</label><input id="s-much" type="number" min="0.02" step="any" value="3" required>
+  <div class="row"><button class="main">Start</button><button type="button" onclick="this.closest('dialog').close()">Cancel</button></div>
+</form></dialog>
+<div id="refused" role="alert" hidden></div>
+<script>
+const ME = "Person", INT = "Intelligence"
+const $ = s => document.querySelector(s)
+let name = null, last = 0, canopy = null, doing = "", since = null, doKey = null
+
+// h("p.class", {attributes}, ...children): text is always text, never HTML
+function h(tag, attrs = {}, ...kids) {
+  const [t, ...cls] = tag.split("."), svg = ["svg","g","circle","line","text","title","foreignObject","rect"].includes(t)
+  const e = svg ? document.createElementNS("http://www.w3.org/2000/svg", t) : document.createElement(t)
+  if (cls.length) e.setAttribute("class", cls.join(" "))
+  for (const [k, v] of Object.entries(attrs)) k.startsWith("on") ? e.addEventListener(k.slice(2), v) : v != null && v !== false && e.setAttribute(k, v)
+  e.append(...kids.filter(k => k != null))
+  return e
+}
+async function call(path, body) {
+  let r, data
+  try {
+    r = await fetch(path, { method: body ? "POST" : "GET", headers: { "X-Door": "1", "Content-Type": "application/json" }, body: body && JSON.stringify(body) })
+    data = await r.json()
+  } catch { tellRefused("The program doesn't answer. Is it still running?"); throw 0 }
+  if (!r.ok) { tellRefused(data.refused); throw 0 }
+  if (body) { $("#refused").hidden = true; poll() }
+  return data
+}
+function tellRefused(text) { $("#refused").textContent = text; $("#refused").hidden = false; clearTimeout(tellRefused.t); tellRefused.t = setTimeout(() => $("#refused").hidden = true, 7000) }
+
+const usd = n => "$" + Math.max(0, n).toFixed(2)
+const handle = w => w.split(": ")[0].trim()
+const amount = (what, n) => what === INT ? usd(n) : String(+n.toFixed(3))
+const list = xs => xs.map(x => x.how_much ? `${amount(x.resource, x.how_much)} of ${x.resource}` : x.resource).join(", ")
+const open_ = p => p.worked_out.standing !== "closed"
+
+async function choose(n) {
+  name = n; last = 0; canopy = null; doKey = null; doing = ""
+  $("#record ol").replaceChildren(); location.hash = encodeURIComponent(n)
+  await fillWhich(); await poll()
+}
+async function fillWhich() {
+  const names = await call("/canopies")
+  if (name && !names.includes(name)) names.unshift(name)
+  $("#which").replaceChildren(...names.map(n => h("option", { value: n }, n))); if (name) $("#which").value = name
+  return names
+}
+async function poll() {
+  if (!name) return
+  const asked = name, s = await call(`/canopy?name=${encodeURIComponent(name)}&since=${last}`)
+  if (!s || asked !== name || s.last <= last) return
+  last = s.last; canopy = s.canopy
+  for (const r of s.record) {
+    if (r.what === "woke") { since = r.at; doing = "" }
+    if (r.what === "step") doing = r.words
+    $("#record ol").prepend(h("li" + (["step", "woke", "slept"].includes(r.what) ? ".step" : ""), {}, h("time", {}, new Date(r.at * 1000).toLocaleTimeString()), h("b", {}, r.by === ME ? "You" : r.by), h("span", {}, r.words)))
+  }
+  draw()
+}
+
+function current() {
+  const all = Object.entries(canopy.promises)
+  return all.find(([, p]) => open_(p) && !p.worked_out.waits_for_its_turn) || all.at(-1)
+}
+function draw() {
+  $("main").hidden = false; $("#name").textContent = canopy.name; document.title = canopy.name
+  const [id, p] = current() || []
+  drawStage(id, p); drawPromise(id, p)
+}
+
+function thing(x, y, r, label, title, look, click, extra = []) {
+  return h("g.thing", { tabindex: 0, role: "button", "aria-label": title, onclick: click, onkeydown: e => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), click()) },
+    h("title", {}, title), h("circle", { cx: x, cy: y, r, "stroke-width": 2, ...look }), ...extra, label && h("text", { x, y: y + r + 16 }, label))
+}
+function drawStage(id, p) {
+  const C = 320, focused = document.activeElement?.closest?.(".thing")?.getAttribute("aria-label")
+  const svg = h("svg", { viewBox: "0 0 640 640", role: "group" })
+  const awake = canopy.worked_out.awake, turn = p && p.worked_out.turn === "to"
+  svg.append(h("circle" + (awake ? ".awake" : ""), { cx: C, cy: C, r: 306, fill: "#dcebe1", stroke: "#195c46", "stroke-width": awake ? 7 : 3 }))
+  if (p) svg.append(h("line", { x1: 0, y1: C, x2: C, y2: C, stroke: turn ? "#b4500b" : "#195c46", "stroke-width": 3, "stroke-dasharray": p.worked_out.standing === "asked" ? "7 7" : null, "stroke-opacity": open_(p) ? 1 : .35 }))
+  const rs = Object.values(canopy.resources), n = rs.length, size = Math.min(36, 620 / n)
+  rs.forEach((r, i) => {
+    const a = Math.PI * (-0.86 + 1.72 * (n > 1 ? i / (n - 1) : .5)), x = C + 232 * Math.cos(a), y = C - 14 + 232 * Math.sin(a), what = handle(r.what_it_is), w = r.worked_out
+    const extra = []
+    if (r.how_much) {
+      const round = 2 * Math.PI * (size - 6), share = Math.max(0, w.free + w.held) / r.how_much
+      extra.push(h("circle", { cx: x, cy: y, r: size - 6, fill: "none", stroke: "#2d9169", "stroke-width": 7, "stroke-dasharray": `${round * share} ${round}`, transform: `rotate(-90 ${x} ${y})`, "pointer-events": "none" }))
+      if (size > 25) extra.push(h("text", { x, y: y + 5, style: "font-weight:700" }, amount(what, w.free + w.held)))
+    } else if (size > 25) extra.push(h("text", { x, y: y + 6, style: "font-size:18px" }, w.file ? "📄" : { Files: "🗂", Web: "🌐", Record: "📖" }[what] || "◆"))
+    svg.append(thing(x, y, size, n > 16 ? null : what.length > 15 ? what.slice(0, 14) + "…" : what, `Resource: ${r.what_it_is}`,
+      { fill: w.made_by ? "#fff3cf" : "#fff", stroke: w.made_by ? "#a57a00" : "#195c46" }, () => showResource(what), extra))
+  })
+  const rest = Object.entries(canopy.promises).filter(([i]) => i !== id).slice(-24)
+  rest.forEach(([i, q], k) => {
+    const a = Math.PI * (-0.8 + 1.6 * (k + .5) / rest.length)
+    svg.append(thing(C + 145 * Math.cos(a), C + 145 * Math.sin(a), 9, null, `Promise (${standing(q)}): ${q.will_be_true}`, { fill: open_(q) ? "#fff" : q.worked_out.closed_as === "done" ? "#2d9169" : "#9fb3aa", stroke: "#195c46" }, () => showPromise(i)))
+  })
+  if (p) svg.append(thing(C, C, 112, null, `Promise (${standing(p)}): ${p.will_be_true}`, { fill: "#fff", stroke: turn ? "#b4500b" : "#195c46", "stroke-width": 3 }, () => showPromise(id),
+    [h("foreignObject", { x: C - 84, y: C - 78, width: 168, height: 156, "pointer-events": "none" }, h("div.words", {}, h("b", {}, standing(p)), h("span", {}, p.will_be_true)))]))
+  else svg.append(h("text", { x: C, y: C - 4 }, "It has promised nothing yet"), h("text", { x: C, y: C + 18 }, "and sleeps."))
+  $("#stage").replaceChildren(svg)
+  if (focused) [...svg.querySelectorAll(".thing")].find(e => e.getAttribute("aria-label") === focused)?.focus()
+}
+const standing = p => { const w = p.worked_out; return w.standing === "closed" ? "closed: " + w.closed_as : w.standing + (w.waits_for_its_turn ? ", waits its turn" : "") }
+
+function resultOf(id) {
+  const files = Object.values(canopy.resources).filter(r => r.worked_out.made_by == id)
+  return files.length ? h("div", {}, ...files.map(r => h("div", {}, h("button", { onclick: () => showResource(handle(r.what_it_is)) }, "Look at " + handle(r.what_it_is)), " ", h("small", {}, r.what_it_is.split(": ").slice(1).join(": "))))) : null
+}
+function drawPromise(id, p) {
+  const head = $("#p-head"), rows = $("#p-rows")
+  if (!p) { head.textContent = "Nothing is asked yet"; rows.replaceChildren(); $("#p-do").replaceChildren(h("p.soft", {}, "Write on the left what you want. The canopy first answers what it can promise.")); $("#promise").className = "box"; return }
+  const w = p.worked_out, a = w.answer, awake = canopy.worked_out.awake == id, int = canopy.resources[INT].worked_out
+  const working = w.standing === "asked" ? "The canopy decides what it can promise" : "The canopy is at work"
+  const heads = { closed: w.closed_as === "done" ? "Done: you accepted it" : "Closed: " + w.closed_as, "handed over": "Your turn: is this what was promised?" }
+  head.textContent = heads[w.standing] || (w.stuck ? "Stuck, not done" : w.turn === "from" ? working :
+    w.standing === "agreed" ? "Your turn: it can't keep the promise as it is" : a.answer === "part" ? "Your turn: it offers something else" : "Your turn: it needs more")
+  $("#promise").className = "box" + (w.turn === "to" || w.stuck ? " turn" : "")
+  const offer = a && a.answer === "part" && w.turn === "to"
+  const reached = w.standing !== "asked" && !(w.closed_as === "answered with no")
+  const now = awake ? (doing || "An agent woke and reads") + ` (since ${new Date(since * 1000).toLocaleTimeString()})` : w.stuck ? w.stuck + " Nothing more is started."
+    : w.standing === "closed" ? "The canopy sleeps." : w.turn === "to" ? "The canopy sleeps and waits for you." : "It is about to go on."
+  const add = (k, v, cls) => v && [h("dt", {}, k), h("dd" + (cls || ""), {}, v)]
+  rows.replaceChildren(...[
+    add("Asked", askedWords(id, p), ".long"),
+    add("Promised", !a ? (reached ? p.will_be_true : "No answer yet.") : reached && a.answer === "yes" ? "Just that." : reached ? p.will_be_true : "Nothing yet.", ".long"),
+    add("Rests on", reached && open_(p) && p.rests_on.length ? list(p.rests_on) : null),
+    add(offer ? "It offers" : "", offer ? a.will_be_true + (w.standing === "asked" ? `\nIt would rest on ${list(p.rests_on)}.` : "") : null, ".long"),
+    add("It says", w.handover && w.standing !== "agreed" ? w.handover.words : a && a.words, ".long"),
+    add("Needs", a && a.answer === "more" && w.turn === "to" ? list(a.needs) : null),
+    add("Checked", w.handover && w.standing === "handed over" ? w.handover.checked : null, ".long"),
+    add("Now", now),
+    add("Left", `${usd(int.free + int.held)} of intelligence in the canopy. This promise has used ${usd(w.used[INT] || 0)}.`),
+    add("Result", resultOf(id)),
+  ].flat().filter(Boolean))
+  const key = JSON.stringify([id, w.standing, w.turn, a && a.words, w.stuck, w.failures > 2])
+  if (key !== doKey) { doKey = key; $("#p-do").replaceChildren(...actions(id, p).filter(Boolean)) } // keeps what is being typed
+}
+const askedWords = (id, p) => canopy.promises[id].asked || p.will_be_true
+const button = (text, click, cls = "") => h("button" + cls, { type: "button", onclick: click }, text)
+const reply = (id, says, reason) => call("/reply", { by: ME, canopy: name, promise: +id, says, reason }).catch(() => {})
+const field = (label, value, tag = "textarea", more = {}) => { const e = h(tag, more); e.value = value; return [h("label", {}, label, e), e] }
+
+function actions(id, p) {
+  const w = p.worked_out, a = w.answer, end = button("End it", () => reply(id, "end"), ".end")
+  if (!open_(p)) return []
+  if (w.standing === "handed over") {
+    const [l, why] = field("Or send it back: what is wrong?", "")
+    return [h("div.row", {}, button("Accept", () => reply(id, "accept"), ".main")), l, h("div.row", {}, button("Send back", () => why.value.trim() ? reply(id, "send back", why.value) : why.focus()), end)]
+  }
+  if (w.turn === "from" && !w.stuck) return [h("div.row", {}, end)]
+  const out = [], offer = a && a.answer === "part" && w.turn === "to"
+  if (offer) out.push(h("div.row", {}, w.standing === "asked" ? button("Yes, take this", () => reply(id, "yes"), ".main")
+    : button("Take this instead", () => call("/ask", { by: ME, of: name, will_be_true: a.will_be_true, replaces: +id }).catch(() => {}), ".main")))
+  if (w.stuck && w.failures > 2) out.push(h("div.row", {}, button("Go on, try again", () => reply(id, "go on"), ".main")))
+  const needs = a && a.answer === "more" && w.turn === "to" ? a.needs : [{ resource: INT, how_much: 1 }]
+  for (const need of needs) {
+    const what = handle(need.resource), has = canopy.resources[what], counts = has ? has.use_counts : need.how_much ? "used up" : "copied"
+    const [l, n] = field(what === INT ? "Give more intelligence, in US dollars" : "Give: " + need.resource, need.how_much || "", "input", { type: "number", min: 0, step: "any" })
+    out.push(h("div.row", {}, counts === "copied" ? h("span", { style: "flex:1" }, "Give: " + need.resource) : l,
+      button("Give", () => call("/give", { by: ME, canopy: name, what_it_is: has ? what : need.resource, use_counts: counts, how_much: counts === "copied" ? null : +n.value }).catch(() => {}))))
+  }
+  const [l, less] = field("Or ask for less, or for something else", offer ? a.will_be_true : p.will_be_true)
+  out.push(l, h("div.row", {}, button("Ask for this instead", () => call("/ask", { by: ME, of: name, will_be_true: less.value, replaces: +id }).catch(() => {})), end))
+  return out
+}
+
+function details(title, rows, ...more) {
+  $("#details").replaceChildren(h("h2", {}, title), h("dl", { style: "grid-template-columns:8rem 1fr" }, ...rows.filter(r => r[1] != null && r[1] !== "").flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])), ...more.filter(Boolean), h("div.row", {}, button("Close", () => $("#details").close())))
+  $("#details").showModal()
+}
+function showPromise(id) {
+  const p = canopy.promises[id], w = p.worked_out
+  details("Promise", [["From", p.from], ["To", p.to === ME ? "You" : p.to], ["Will be true", p.will_be_true], ["Rests on", list(p.rests_on)], ["Stands", standing(p)],
+    ["Used", Object.entries(w.used).map(([k, n]) => `${amount(k, n)} of ${k}`).join(", ")], ["Checked", w.handover && w.handover.checked], ["Result", resultOf(id)]],
+    open_(p) && h("div.row", {}, button("End it", () => { reply(id, "end"); $("#details").close() }, ".end")))
+}
+async function showResource(what) {
+  const r = canopy.resources[what], w = r.worked_out, url = `/files/${encodeURIComponent(name)}/${what.split("/").map(encodeURIComponent).join("/")}`
+  let view = null
+  if (w.file) {
+    const text = /\.(html?|svg|png|jpe?g|gif|webp|pdf)$/i.test(what) ? null : (await (await fetch(url)).text()).slice(0, 50000)
+    view = h("div", {}, h("p", { style: "margin-top:1rem" }, h("a", { href: url, target: "_blank", rel: "noopener" }, "Open it in a new tab")), h("small", {}, `On this computer: ${canopy.worked_out.folder}\\${what}`), text != null ? h("pre", { tabindex: 0 }, text) : null)
+  }
+  details(what, [["Owner", r.owner], ["What it is", r.what_it_is], ["Use counts", r.use_counts], ["How much", r.how_much && amount(what, r.how_much) + " so far"],
+    ["Used", r.how_much && amount(what, w.used)], ["Held", r.how_much && w.held ? amount(what, w.held) + " for open promises" : null], ["Free", r.how_much && amount(what, Math.max(0, w.free))]], view)
+}
+
+$("#ask").onsubmit = e => { e.preventDefault(); call("/ask", { by: ME, of: name, will_be_true: $("#words").value }).then(() => $("#words").value = "", () => {}) }
+$("#g-counts").onchange = e => $("#g-amount").hidden = e.target.value === "copied"
+$("#give").onsubmit = e => { e.preventDefault(); const c = $("#g-counts").value; call("/give", { by: ME, canopy: name, what_it_is: $("#g-what").value, use_counts: c, how_much: c === "copied" ? null : +$("#g-much").value }).then(() => { e.target.reset(); $("#g-amount").hidden = true }, () => {}) }
+$("#new").onclick = () => $("#start").showModal()
+$("#start form").onsubmit = e => { e.preventDefault(); const n = $("#s-name").value.trim(); call("/start", { by: ME, name: n, how_much: +$("#s-much").value }).then(() => { $("#start").close(); choose(n) }, () => {}) }
+$("#which").onchange = e => choose(e.target.value)
+fillWhich().then(names => { const n = decodeURIComponent(location.hash.slice(1)) || names[0]; n ? choose(n) : $("#start").showModal() }).catch(() => {})
+setInterval(() => poll().catch(() => {}), 1000)
+</script>
+</html>
