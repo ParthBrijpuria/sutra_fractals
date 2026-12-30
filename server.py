@@ -9,7 +9,9 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import agent
 from canopy import Canopies, Refused, tell
 
-HERE = Path(__file__).parent
+HERE = Path(__file__).resolve().parent
+KINDS = mimetypes.MimeTypes()  # the built-in list, not what this computer has registered
+KINDS.add_type("font/woff2", ".woff2")
 
 
 class Door(BaseHTTPRequestHandler):
@@ -23,7 +25,9 @@ class Door(BaseHTTPRequestHandler):
         if not self.from_here():
             return
         if url.path == "/":
-            self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
+            self.send_screen("index.html")
+        elif parts[0] == "screen":
+            self.send_screen("/".join(parts[1:]))
         elif parts[0] == "files" and len(parts) > 2:
             self.answer(lambda: self.send_file(parts[1], "/".join(parts[2:])))
         elif not self.headers.get("X-Door"):
@@ -77,11 +81,18 @@ class Door(BaseHTTPRequestHandler):
             {"id": i, "at": at, "by": by, "what": what, "promise": i if what == "asked" else d.get("promise"), "words": tell(what, d)}
             for i, at, by, what, d in rows if i > since]})
 
+    def send_screen(self, file):
+        path = (HERE / "screen" / file).resolve()
+        if not path.is_relative_to(HERE / "screen") or not path.is_file():
+            return self.send_json(404, {"refused": "There is no such file."})
+        kind = KINDS.guess_type(path.name)[0] or "application/octet-stream"
+        self.send(200, path.read_bytes(), kind + ("; charset=utf-8" if kind.startswith("text/") else ""))
+
     def send_file(self, name, file):
         path = self.canopies.file(self.canopies.look(name), file)
         if not path:
             return self.send_json(404, {"refused": "There is no such file."})
-        kind = mimetypes.MimeTypes().guess_type(path.name)[0] or "text/plain"
+        kind = KINDS.guess_type(path.name)[0] or "text/plain"
         if kind.startswith("text/"):
             kind = ("text/plain" if kind not in ("text/html", "text/css", "text/javascript") else kind) + "; charset=utf-8"
         # sandbox: a page made by an agent runs as a stranger and can't touch the door

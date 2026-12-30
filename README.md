@@ -29,7 +29,7 @@ You need Windows, Python 3.12 or newer, and [Claude Code](https://claude.com/cla
 | `canopy.py` | the model, the record, the rules, the door |
 | `agent.py` | one run of the agent: what it reads, what it may do, what it costs |
 | `server.py` | the door over HTTP, for the screen |
-| `index.html` | the screen |
+| `screen/` | the screen: `index.html` is shown at `/`, everything else in the folder at `/screen/...` |
 
 ## What the screen gets and can do
 
