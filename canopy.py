@@ -4,6 +4,7 @@ Only the record is stored, and it is only added to. Everything else is worked ou
 """
 import heapq
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -74,8 +75,8 @@ def work_out(name, rows):
     for id_, at, by, what, d in rows:
         p = promises.get(d.get("promise"))
         now = p and p["worked_out"]
-        if what == "started":
-            canopy["worked_out"]["folder"] = str(id_)
+        if what in ("started", "moved"):
+            canopy["worked_out"]["folder"] = d.get("folder") or str(id_)  # the first canopies had a number
         elif what == "given":
             own(d["what_it_is"], d["use_counts"], d["how_much"])
             if ": " in d["what_it_is"]:  # the last words about a resource count
@@ -189,6 +190,8 @@ def much(x):
 def tell(what, d):
     if what == "started":
         return "The canopy was started."
+    if what == "moved":
+        return f"Its files are in the folder {d['folder']} now."
     if what == "given":
         return "Resource given: " + d["what_it_is"] + (f" ({d['how_much']:g})" if d["how_much"] else "")
     if what == "asked":
@@ -290,6 +293,16 @@ class Canopies:
                                                for name, (last, turns) in self.listed.items() if has in name.lower()))
         return {"canopies": [{"name": name, "state": ("waits", "works", "sleeps")[state]} for state, _, name in found[:most]], "more": len(found) > most}
 
+    def folder_for(self, name):
+        """A folder of its own, called like the canopy as far as every computer allows it."""
+        plain = " ".join(re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", name).split()).strip(". ") or "canopy"
+        if re.match(r"(con|prn|aux|nul|com\d|lpt\d|record\.db.*)(\.|$)", plain, re.I):  # Windows and the store need these themselves
+            plain = "_" + plain
+        folder, n = plain, 2
+        while (self.folder / folder).exists():
+            folder, n = f"{plain} {n}", n + 1
+        return folder
+
     def files_of(self, canopy):
         return self.folder / canopy["worked_out"]["folder"]
 
@@ -308,11 +321,12 @@ class Canopies:
         with self.together():
             if self.db.execute("select 1 from record where canopy=? limit 1", (name,)).fetchone():
                 raise Refused(f"There is a canopy called {name} already.")
-            folder = self.add(name, by, "started")
+            folder = self.folder_for(name)
+            self.add(name, by, "started", folder=folder)
             self.add(name, by, "given", what_it_is=f"{INTELLIGENCE}: AI use, in US dollars", use_counts="used up", how_much=how_much)
             for tool in AT_THE_START:
                 self.add(name, by, "given", what_it_is=tool, use_counts="copied", how_much=None)
-            (self.folder / str(folder)).mkdir(exist_ok=True)
+            (self.folder / folder).mkdir()
 
     def give(self, by, canopy, what_it_is, use_counts, how_much=None):
         by, what_it_is = words(by, 60), words(what_it_is)

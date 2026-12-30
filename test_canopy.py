@@ -283,6 +283,17 @@ class Record(Case):
         c.give("Person", "New", "Files: the old bills", "copied")  # today a name like any other
         self.assertEqual(list(c.look("New")["resources"]), ["Intelligence", "File tool", "Web tool", "Record", "Files"])
 
+    def test_a_folder_is_called_like_its_canopy(self):
+        c = self.open(start=None)
+        for name, folder in (("Tea shop", "Tea shop"), ("tea shop?", "tea shop 2"), ("a/b: \\c.", "a b c"), ("..", "canopy"), ("NUL", "_NUL"), ("record.db", "_record.db"), ("Café ₹", "Café ₹")):
+            c.start("Person", name, 5)
+            self.assertEqual(c.files_of(c.look(name)), c.folder / folder)
+            self.assertTrue((c.folder / folder).is_dir())
+        c.add("Old", "Person", "started")
+        self.assertEqual(c.look("Old")["worked_out"]["folder"], str(c.rows("Old")[0][0]))
+        c.add("Old", "Person", "moved", folder="Old")
+        self.assertEqual(c.look("Old")["worked_out"]["folder"], "Old")
+
     def test_the_list(self):
         go = threading.Event()
         c = self.open(None, None, None, lambda folder: go.wait(5) and YES)
