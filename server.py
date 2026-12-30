@@ -34,6 +34,8 @@ class Door(BaseHTTPRequestHandler):
             self.send_json(404, {"refused": "There is nothing here."})
         elif url.path == "/canopies":
             self.answer(lambda: self.send_json(200, self.canopies.recent()))
+        elif url.path == "/list":
+            self.answer(lambda: self.send_json(200, self.canopies.list(query.get("for", ""), query.get("has", ""), int(query.get("most", 50)))))
         elif url.path == "/canopy":
             self.answer(lambda: self.send_canopy(query.get("name", ""), int(query.get("since", 0))))
         else:

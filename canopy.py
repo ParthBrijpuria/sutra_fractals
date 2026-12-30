@@ -2,6 +2,7 @@
 
 Only the record is stored, and it is only added to. Everything else is worked out from it.
 """
+import heapq
 import json
 import sqlite3
 import threading
@@ -238,8 +239,12 @@ class Canopies:
             create trigger if not exists never_changed before update on record begin select raise(abort, 'only added to'); end;
             create trigger if not exists never_erased before delete on record begin select raise(abort, 'only added to'); end;
         """)
+        # for the list: each canopy's last entry and whose turn it is; only the changed ones are looked at again
+        self.listed = {c: (last, ()) for c, last in self.db.execute("select canopy, max(id) from record group by canopy")}
+        self.changed = set(self.with_an_open_promise())
 
     def add(self, canopy, by, what, **details):
+        self.changed.add(canopy)
         return self.db.execute("insert into record(canopy, at, by, what, details) values(?,?,?,?,?)",
                                (canopy, time.time(), by, what, json.dumps(details))).lastrowid
 
@@ -271,6 +276,22 @@ class Canopies:
             found = self.db.execute("select canopy, max(id) m from (select canopy, id from record order by id desc limit 2000) "
                                     "group by canopy order by m desc limit 20")
             return [c for c, _ in found]
+
+    def list(self, by, has="", most=50):
+        """Name and state of the canopies whose name has these letters: those that wait for `by` first, then those that work; the latest first."""
+        with self.lock:
+            for name in self.changed:
+                try:
+                    rows = self.rows(name)
+                except Refused:  # its start was taken back
+                    continue
+                turns = {p["to"] for p in work_out(name, rows)["promises"].values() if p["worked_out"]["turn"] == "to" or p["worked_out"]["stuck"]}
+                self.listed[name] = rows[-1][0], turns
+            self.changed.clear()
+            has = has.lower()
+            found = heapq.nsmallest(most + 1, ((0 if by in turns else 1 if name in self.agents else 2, -last, name)
+                                               for name, (last, turns) in self.listed.items() if has in name.lower()))
+        return {"canopies": [{"name": name, "state": ("waits", "works", "sleeps")[state]} for state, _, name in found[:most]], "more": len(found) > most}
 
     def files_of(self, canopy):
         return self.folder / canopy["worked_out"]["folder"]
@@ -374,16 +395,19 @@ class Canopies:
             self.agents[canopy] = None
         threading.Thread(target=self.live, args=(canopy,), daemon=True).start()
 
+    def with_an_open_promise(self):
+        return [c for c, in self.db.execute("select canopy from record where what in ('asked', 'closed') group by canopy "
+                                            "having sum(what='asked') > sum(what='closed')")]
+
     def wake_after_a_stop(self):
         """After the program was stopped: only canopies with an open promise are looked at."""
         with self.lock:
-            found = self.db.execute("select canopy from record where what in ('asked', 'closed') group by canopy "
-                                    "having sum(what='asked') > sum(what='closed')").fetchall()
-            for (name,) in found:
+            found = self.with_an_open_promise()
+            for name in found:
                 awake = self.look(name)["worked_out"]["awake"]
                 if awake:
                     self.add(name, name, "slept", promise=awake, used=None, failure=False, note="The program was stopped while it worked.")
-        for (name,) in found:
+        for name in found:
             self.wake(name)
 
     def live(self, name):

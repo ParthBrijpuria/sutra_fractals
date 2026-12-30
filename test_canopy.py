@@ -3,6 +3,7 @@ import json
 import sqlite3
 import statistics
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -265,6 +266,30 @@ class Record(Case):
         self.assertEqual(p["worked_out"]["standing"], "handed over")
         self.assertAlmostEqual(p["worked_out"]["used"]["Intelligence"], 0.45)
 
+    def test_the_list(self):
+        go = threading.Event()
+        c = self.open(None, None, None, lambda folder: go.wait(5) and YES)
+        for name in ("Tides", "Birds", "Quiet"):
+            c.start("Person", name, 5)
+        c.ask("Person", "Tides", "x")  # the agent fails three times: stuck
+        self.settled(c, "Tides")
+        c.ask("Person", "Birds", "x")
+        self.assertEqual(c.list("Person")["canopies"], [{"name": "Tides", "state": "waits"}, {"name": "Birds", "state": "works"},
+                                                        {"name": "Quiet", "state": "sleeps"}, {"name": "Research", "state": "sleeps"}])
+        go.set()
+        self.settled(c, "Birds")  # handed over
+        with self.assertRaises(ZeroDivisionError), c.together():
+            c.add("Never", "Person", "started")
+            1 / 0
+        now = c.list("Person")
+        self.assertEqual([(x["name"], x["state"]) for x in now["canopies"]],
+                         [("Birds", "waits"), ("Tides", "waits"), ("Quiet", "sleeps"), ("Research", "sleeps")])
+        self.assertEqual({x["state"] for x in c.list("Another")["canopies"]}, {"sleeps"})
+        self.assertEqual(c.list("Person", "ID"), {"canopies": [{"name": "Tides", "state": "waits"}], "more": False})
+        self.assertEqual(c.list("Person", "", 1), {"canopies": [{"name": "Birds", "state": "waits"}], "more": True})
+        c.db.close()
+        self.assertEqual(self.open(start=None).list("Person"), now)
+
     def test_one_of_many(self):
         """One ask to one of 10,000 sleeping canopies: only it wakes, its agent reads just as much, the program is as fast."""
         c = self.open(start=None)
@@ -301,6 +326,18 @@ class Record(Case):
         print(f"\none ask, start to end, without the agent: {alone:.1f} ms alone, {among:.1f} ms among 10,000; "
               f"looking for open promises after a stop: {(time.perf_counter() - t) * 1000:.1f} ms")
         self.assertLess(among, alone * 1.5 + 5)
+        c.db.close()
+        t = time.perf_counter()
+        c = self.open(start=None)
+        opened, took = time.perf_counter() - t, []
+        c.ask("Person", "Sleeper 7", "Write a text.")  # an old one, not among the last
+        self.settled(c, "Sleeper 7")
+        for n in range(20):
+            t = time.perf_counter()
+            self.assertEqual(c.list("Person")["canopies"][0], {"name": "Sleeper 7", "state": "waits"})
+            took.append(time.perf_counter() - t)
+        print(f"opening 10,000: {opened * 1000:.0f} ms; the list: {statistics.median(took) * 1000:.1f} ms")
+        self.assertLess(statistics.median(took), 0.05)
 
 
 if __name__ == "__main__":
