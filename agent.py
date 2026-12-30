@@ -17,6 +17,8 @@ PRICE = {"input_tokens": 2, "output_tokens": 10, "cache_creation_input_tokens": 
 WEB_CALL = 0.02
 LONGEST_STEP = 16000  # tokens; bounds by how much one run can go over its limit
 TOOLS = {"Files": ["Read", "Glob", "Grep", "Write", "Edit"], "Web": ["WebSearch", "WebFetch"]}
+IN_WORDS = {"Read": "Reads {}", "Write": "Writes {}", "Edit": "Changes {}", "Glob": "Looks which files are there", "Grep": "Searches its files for {}",
+            "WebSearch": "Searches the web for {}", "WebFetch": "Reads {}"}
 ONLY_LOOKING = {"Read", "Glob", "Grep"}
 
 SYSTEM = """You are the agent of a canopy. A canopy is a boundary that can promise and own. It holds resources, rests a promise on them, and a promise that is kept leaves new resources. You are how the canopy uses its intelligence.
@@ -36,7 +38,7 @@ How to judge intelligence: it is the money your own reading, thinking and writin
 When you are asked to WORK, make the promise true.
 - Continue from what is in the folder already; look there first if something happened before.
 - The finished work has to be in files in your folder, in a form that the asker can open directly. An answer in words goes into a file too.
-- Then check: open the finished files again, compare them with each part of the promise, and mend what is missing. Only then say "hand over". In checked, say what you looked at and what you found, honestly, also what you could not check.
+- Then check: read every finished file again after your last change to it, also when you have just written it. Compare it with each part of the promise, and mend what is missing. Only then say "hand over". In checked, say what you looked at and what you found, honestly, also what you could not check.
 - In made, name each finished file and what it is. In used, name how much you used of resources that are used up, except intelligence, which is counted for you.
 - If you notice that the promise can't be kept, stop at once and say part (what can be kept instead), more (what is missing) or no. In words, say what is done already and what is missing.
 
@@ -124,7 +126,7 @@ def run(prompt, to, tools, folder, limit, step, started):
 
 
 def listen(process, prompt, folder, step):
-    doing, end, noise = [], None, ""
+    doing, web, end, noise = [], 0, None, ""
     try:
         process.stdin.write(prompt)
         process.stdin.close()
@@ -137,12 +139,14 @@ def listen(process, prompt, folder, step):
             noise = line.strip() or noise
             continue
         if said["type"] == "assistant":
-            doing += [describe(c, folder) for c in said["message"]["content"] if c["type"] == "tool_use" and c["name"] != "StructuredOutput"]
+            calls = [c for c in said["message"]["content"] if c["type"] == "tool_use" and c["name"] in IN_WORDS]
+            doing += [describe(c, folder) for c in calls]
+            web += sum(c["name"] in TOOLS["Web"] for c in calls)
         elif said["type"] == "stream_event" and said["event"]["type"] == "message_delta":
             usage = said["event"]["usage"]
             used = sum((usage.get(k) or 0) * price for k, price in PRICE.items()) / 1e6
-            step(doing, used + WEB_CALL * sum(d.startswith("Web") for d in doing))
-            doing = []
+            step(doing, used + WEB_CALL * web)
+            doing, web = [], 0
         elif said["type"] == "result":
             end = said
     process.wait()
@@ -156,9 +160,9 @@ def listen(process, prompt, folder, step):
 
 
 def describe(call, folder):
-    """A tool call in a few words, such as "Write: notes.md"."""
+    """A tool call in plain words, such as "Writes notes.md"."""
     about = next((str(call["input"][k]) for k in ("file_path", "url", "query", "pattern", "path") if call["input"].get(k)), "")
-    return f"{call['name']}: {about.replace(str(folder) + os.sep, '')[:200]}"
+    return IN_WORDS[call["name"]].format(about.replace(str(folder) + os.sep, "")[:200])
 
 
 def die_together():

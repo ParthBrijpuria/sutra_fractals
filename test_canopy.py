@@ -7,6 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
+import agent
 from canopy import Canopies, Refused
 
 YES = {"answer": "yes", "words": "I can.", "will_be_true": "", "rests_on": [{"resource": "Intelligence", "how_much": 1}], "needs": []}
@@ -206,6 +207,12 @@ class Rules(Case):
         self.ask(c)
         self.assertNotIn("../record.db", c.look("Research")["resources"])
         self.assertIsNone(c.file(c.look("Research"), "../record.db"))
+
+
+class Agent(unittest.TestCase):
+    def test_every_tool_is_told_in_plain_words(self):
+        self.assertEqual(set(agent.IN_WORDS), {t for tools in agent.TOOLS.values() for t in tools})
+        self.assertEqual(agent.describe({"name": "Write", "input": {"file_path": str(Path("x") / "a {b}.md"), "content": "y"}}, Path("x")), "Writes a {b}.md")
 
 
 class Record(Case):
