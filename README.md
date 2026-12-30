@@ -52,7 +52,7 @@ Every request carries the header `X-Door: 1`. A refusal has a status of 400 or m
   - `standing`: `asked`, `agreed`, `handed over` or `closed`; `closed_as`: `done`, `failed`, `let go`, `answered with no` or `replaced by another promise`
   - `turn`: `from` (the canopy), `to` (the asker) or null. `waits_for_its_turn`: an earlier promise is still open. `stuck`: why nothing more is started, or null
   - `answer`: `{answer: yes | part | more | no, words, will_be_true, rests_on, needs}`. `handover`: `{words, checked, made, used}`
-  - `used`: `{resource: amount}`, answering included
+  - `used`: `{resource: amount}`, answering included. `holds`: `{resource: amount}`, what it still has of what it rests on
 - **resource**: `owner`, `what_it_is` (`"Name: more about it"`), `use_counts`, `how_much`, and in `worked_out`: `used`, `held` (open promises rest on it), `free`, `made_by` (the promise that made it), `file` (true if it can be opened under `/files`)
 - **record entry**: `id`, `at` (seconds), `by`, `what`, `promise`, `words`. What happens now is in the newest entry with `what: "step"`
 

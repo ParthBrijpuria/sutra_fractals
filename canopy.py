@@ -123,9 +123,11 @@ def work_out(name, rows):
             now.update(standing="closed", turn=None, closed_as=d["as"])
 
     for p in promises.values():
+        p["worked_out"]["holds"] = holds = {}
         if p["worked_out"]["standing"] != "closed":
-            for name_ in {x["resource"] for x in p["rests_on"]}:
-                resources[name_]["worked_out"]["held"] += left_of(p, name_)
+            for name_ in [x["resource"] for x in p["rests_on"] if x["how_much"]]:
+                holds[name_] = left_of(p, name_)
+                resources[name_]["worked_out"]["held"] += holds[name_]
     for r in resources.values():
         if r["how_much"] is not None:
             r["worked_out"]["free"] = r["how_much"] - r["worked_out"]["used"] - r["worked_out"]["held"]
@@ -153,7 +155,7 @@ def why_stuck(canopy, p):
     if canopy["worked_out"]["awake"]:
         return None
     if own + free < SMALLEST:
-        return "The intelligence is used up."
+        return "The intelligence is used up: too little is left for one more step."
     if p["worked_out"]["failures"] >= TRIES:
         return f"The agent failed {TRIES} times in a row."
     return None
@@ -198,7 +200,7 @@ def tell(what, d):
         head = {"yes": "Yes.", "part": "Yes to this: " + (d["will_be_true"] or ""), "no": "No.",
                 "more": "Yes, if I get more: " + ", ".join(much(n) for n in d["needs"])}[d["answer"]]
         rests = " It rests on " + ", ".join(much(r) for r in d["rests_on"]) + "." if d["rests_on"] else ""
-        return f"{head} {d['words']}{rests}"
+        return (d["words"] if d["words"].lower().startswith(head.lower()) else f"{head} {d['words']}") + rests
     if what == "said yes":
         return "Yes to what the canopy offered."
     if what == "handed over":
@@ -283,7 +285,7 @@ class Canopies:
             (self.folder / str(folder)).mkdir(exist_ok=True)
 
     def give(self, by, canopy, what_it_is, use_counts, how_much=None):
-        what_it_is = words(what_it_is, 2000)
+        what_it_is = words(what_it_is)
         if use_counts not in USE_COUNTS:
             raise Refused("How use counts is one of: " + ", ".join(USE_COUNTS))
         how_much = None if use_counts == "copied" else amount(how_much)

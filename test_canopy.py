@@ -142,7 +142,8 @@ class Rules(Case):
         self.assertEqual(p["worked_out"]["standing"], "handed over")
         c.reply("Person", "Research", i, "send back", "More.")
         p = self.settled(c)["promises"][i]
-        self.assertEqual((p["worked_out"]["standing"], p["worked_out"]["stuck"], len(self.agent.prompts)), ("agreed", "The intelligence is used up.", 2))
+        self.assertEqual((p["worked_out"]["standing"], len(self.agent.prompts)), ("agreed", 2))
+        self.assertIn("used up", p["worked_out"]["stuck"])
         c.give("Person", "Research", "Intelligence", "used up", 3)
         self.assertEqual(self.settled(c)["promises"][i]["worked_out"]["standing"], "handed over")
 
@@ -167,6 +168,7 @@ class Rules(Case):
         c.give("Person", "Research", "Picture licences: the right to use one picture each", "used up", 10)
         c.give("Person", "Research", "Meeting room: one at a time", "comes back", 1)
         i, _ = self.ask(c)
+        self.assertIn("6 free, and 4 more held for this promise", self.agent.prompts[-1])
         self.assertEqual((self.free(c, "Picture licences"), self.free(c, "Meeting room")), (6, 0))
         c.reply("Person", "Research", i, "accept")
         self.assertEqual((self.free(c, "Picture licences"), self.free(c, "Meeting room")), (7, 1))

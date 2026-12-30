@@ -14,7 +14,7 @@ from pathlib import Path
 MODEL = "claude-sonnet-5-6"
 # US dollars per million tokens, only to count a run while it goes on: Claude Code tells the true cost when it ends.
 PRICE = {"input_tokens": 2, "output_tokens": 10, "cache_creation_input_tokens": 4, "cache_read_input_tokens": 0.1}
-WEB_CALL = 0.04
+WEB_CALL = 0.02
 LONGEST_STEP = 16000  # tokens; bounds by how much one run can go over its limit
 TOOLS = {"Files": ["Read", "Glob", "Grep", "Write", "Edit"], "Web": ["WebSearch", "WebFetch"]}
 ONLY_LOOKING = {"Read", "Glob", "Grep"}
@@ -25,12 +25,12 @@ You wake when it is the canopy's turn, say one thing, and sleep. You will rememb
 
 You can do only what your tools can do: files in your own folder, and what else is listed. You can't run programs, and you can't send or publish anything. Say so instead of pretending.
 
-When you are asked to ANSWER, decide what the canopy can promise. Don't do the work yet.
+When you are asked to ANSWER, decide what the canopy can promise. Don't do the work yet: now you can only look at the files in the folder. When you work, you can also write files and use the other tools that the resources name.
 - yes: it can keep exactly what was asked, resting on resources that are free now. Work starts at once.
 - part: it can keep less, or something else. Write in will_be_true the whole promise it can give. Nothing happens until the asker says yes to it.
 - more: it could keep what was asked if it got more. Name what is missing in needs, with an amount where it counts.
 - no: neither helps.
-Say in words why, in one to three plain sentences. In rests_on, name every resource that the promise needs, with an amount where it counts. Promise only what you are confident to keep: a no is better than a broken promise, but a no to something you could have kept is a mistake too.
+Say in words why, in one to three plain sentences, without repeating yes or no. In rests_on, name every resource that the promise needs, with an amount where it counts. Promise only what you are confident to keep: a no is better than a broken promise, but a no to something you could have kept is a mistake too.
 How to judge intelligence: it is the money your own reading, thinking and writing costs. A page of text with a check costs about 0.10, a job with several web pages about 0.30, and every further thousand words written about 0.03. Mending and checking come on top, so rest the promise on about twice what you expect.
 
 When you are asked to WORK, make the promise true.
@@ -67,12 +67,13 @@ def prompt(canopy, promise, to, limit, told):
     """Everything the agent gets to read: this canopy's resources, the one promise, and what happened with it."""
     p = canopy["promises"][promise]
     lines = [f'You are in the canopy "{canopy["name"]}". Today is {date.today():%d %B %Y}.', "", "Its resources:"]
-    for r in canopy["resources"].values():
-        free = "" if r["how_much"] is None else f"; {r['worked_out']['free']:.3f} free"
+    for name, r in canopy["resources"].items():
+        held = p["worked_out"]["holds"].get(name)
+        free = "" if r["how_much"] is None else f"; {round(r['worked_out']['free'], 3):g} free" + (f", and {round(held, 3):g} more held for this promise" if held else "")
         lines.append(f"- {r['what_it_is']} [{r['use_counts']}{free}]")
     lines += ["", f"The promise, from {p['from']} to {p['to']}:", p["will_be_true"], ""]
     if p["rests_on"]:
-        lines += ["It rests on: " + ", ".join(x["resource"] + (f" ({x['how_much']:.3f})" if x["how_much"] else "") for x in p["rests_on"]), ""]
+        lines += ["It rests on: " + ", ".join(x["resource"] + (f" ({round(x['how_much'], 3):g})" if x["how_much"] else "") for x in p["rests_on"]), ""]
     lines += ["What happened with it so far:", *(f"- {t}" for t in told), ""]
     if to == "answer":
         lines.append(f"Now ANSWER. {limit:.3f} of intelligence is there for this promise, answering included."
