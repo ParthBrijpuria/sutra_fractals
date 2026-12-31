@@ -151,7 +151,7 @@ function draw() {
       : isOpen(p) || w.closed_as === "answered with no" || w.closed_as === "failed" && w.answer?.answer !== "yes" ? w.answer?.words : null) // an old yes says nothing about how it ended
     const made = (w.standing === "handed over" || w.closed_as === "done") && w.handover ? works(w.handover.made) : []
     const mine = needsMe(p), all = () => show(["promise", +id])
-    n.className = mine ? "mine" : ""
+    n.className = mine || made.length > 1 ? "tall" : "" // files and actions get a row of their own
     n.replaceChildren(icon(id, p), h("div.about", { tabindex: -1 },
       h("h1", {}, h("button.title", { type: "button", onclick: all }, title)),
       h("p.state", {}, h("span." + tone(p), {}, standing(p)), h("span", { id: "clock" }), !mine && text && h("span.step" + (step ? ".now" : ""), { title: text }, text)),
