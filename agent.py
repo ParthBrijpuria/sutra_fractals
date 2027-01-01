@@ -132,7 +132,7 @@ def run(prompt, to, tools, folder, limit, step, started):
 
 
 def listen(process, prompt, folder, step):
-    doing, web, end, noise = [], 0, None, ""
+    doing, web, begun, end, noise = [], 0, 0, None, ""
     try:
         process.stdin.write(prompt)
         process.stdin.close()
@@ -148,21 +148,27 @@ def listen(process, prompt, folder, step):
             calls = [c for c in said["message"]["content"] if c["type"] == "tool_use" and c["name"] in IN_WORDS]
             doing += [describe(c, folder) for c in calls]
             web += sum(c["name"] in TOOLS["Web tool"] for c in calls)
+        elif said["type"] == "stream_event" and said["event"]["type"] == "message_start":
+            begun = cost(said["event"]["message"]["usage"])
         elif said["type"] == "stream_event" and said["event"]["type"] == "message_delta":
-            usage = said["event"]["usage"]
-            used = sum((usage.get(k) or 0) * price for k, price in PRICE.items()) / 1e6
-            step(doing, used + WEB_CALL * web)
-            doing, web = [], 0
+            step(doing, cost(said["event"]["usage"]) + WEB_CALL * web)
+            doing, web, begun = [], 0, 0
         elif said["type"] == "result":
             end = said
     process.wait()
     if not end:
+        if begun:  # it was stopped in the middle of a step: what it had read by then is paid for
+            step(doing, begun)
         return {"reply": None, "used": None, "error": f"The agent stopped without a word. {noise}".strip()}
     if end["subtype"] == "error_max_budget_usd":
         return {"reply": None, "used": end["total_cost_usd"], "error": "Its limit was reached.", "limit": True}
     reply = end.get("structured_output")
     return {"reply": reply, "used": end["total_cost_usd"],
             "error": None if reply and not end["is_error"] else str(end.get("result") or end.get("errors") or "It said nothing.")[:500]}
+
+
+def cost(usage):
+    return sum((usage.get(k) or 0) * price for k, price in PRICE.items()) / 1e6
 
 
 def describe(call, folder):
