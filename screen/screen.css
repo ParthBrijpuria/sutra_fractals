@@ -1,6 +1,6 @@
 @font-face { font-family: Inter; src: url(inter.woff2); font-weight: 100 900 }
 /* waits: amber, works and done: green, always beside a word or a sign */
-:root { --text: #f5f5f5; --soft: #a3a3a3; --dim: #858585; --line: #ffffff14; --card: #131313; --waits: #fbbf24; --works: #34d399; --done: #34d399; --main: #346bf1; --side: 0px; --list: 0px }
+:root { --text: #f5f5f5; --soft: #a3a3a3; --dim: #858585; --line: #ffffff14; --card: #131313; --waits: #fbbf24; --works: #34d399; --done: #34d399; --main: #346bf1; --side: 0px; --list: 0px; --way: 0px }
 * { box-sizing: border-box; margin: 0 }
 [hidden] { display: none !important }
 html { font-size: clamp(15px, .3vw + 10.7px, 20px) }
@@ -62,7 +62,7 @@ dialog :is(input:not([type=radio]), textarea, select) { width: 100%; padding: .6
 
 
 /* the dock: what happens now, and the field, in one piece */
-footer { position: fixed; bottom: 1.3rem; left: calc(50% + (var(--list) - var(--side)) / 2); translate: -50%; width: min(46rem, 100vw - var(--list) - var(--side) - 2.6rem); padding: .4rem; border: 1px solid #222; border-radius: 1.45rem; background: #101010; box-shadow: 0 1.2rem 3rem #0009 } footer:has(#ask[hidden]) { display: none }
+footer { position: fixed; bottom: 1.3rem; left: calc(50% + (var(--list) + var(--way) - var(--side)) / 2); translate: -50%; width: min(46rem, 100vw - var(--list) - var(--way) - var(--side) - 2.6rem); padding: .4rem; border: 1px solid #222; border-radius: 1.45rem; background: #101010; box-shadow: 0 1.2rem 3rem #0009 } footer:has(#ask[hidden]) { display: none }
 #now { max-height: 46vh; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .8rem .95rem; padding: .75rem .8rem .95rem .85rem } #now > svg { width: 2.3rem; height: 2.3rem; overflow: visible }
 .about { min-width: 0; max-height: 100%; overflow: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: .2rem; outline-offset: -2px }
 #now h1 { font-size: 1.05rem; line-height: 1.4; letter-spacing: -.01em; text-wrap: wrap } #now .title { font: inherit; letter-spacing: inherit; text-align: left; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden } #now.tall .title { -webkit-line-clamp: 2 }
@@ -82,6 +82,18 @@ footer { position: fixed; bottom: 1.3rem; left: calc(50% + (var(--list) - var(--
 #mode { display: flex; justify-content: space-between; gap: 1rem; padding: .1rem .85rem .5rem; font-size: .87rem; color: var(--dim) } #mode span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap } #mode.aimed { color: var(--text) } #mode.aimed + .field { border-color: #6b6b6b } #mode button { flex: none; color: var(--soft) } #mode button:hover { color: #fff }
 #refused, .refused { margin-bottom: .6rem; padding: .65rem .9rem; border: 1px solid #5c2b2b; border-radius: .7rem; background: #170a0a; color: #ff9d9d; max-height: 9rem; overflow: auto }
 
+/* the life of a promise: its way with the present phase, and what it takes */
+#life { position: fixed; left: calc(1.7rem + var(--list)); top: 4.3rem; width: 16.5rem; overflow: auto; scrollbar-width: thin; scrollbar-color: #333 transparent; outline-offset: -2px } #life.folded { width: auto } #life.folded div { display: none }
+#unfold { display: flex; align-items: center; gap: .3rem; padding: .2rem 0; font-size: .87rem; color: var(--dim) } #unfold:hover { color: #fff } #unfold .sign { width: 1.1rem; height: 1.1rem; transition: rotate .15s } .folded #unfold .sign { rotate: -90deg }
+:is(#life, .life) { /* beside the canopy and in the panel */
+  .way, .takes { list-style: none; padding: 0; font-size: .93rem; font-variant-numeric: tabular-nums } .way b, .takes b { display: block; font-weight: 400 }
+  .way { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: .6rem; margin-top: .35rem } .way li, .takes li { border: 0; content-visibility: visible } .way li { position: relative; grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; padding: .3rem 0 .3rem 1.45rem; color: var(--dim) } .way small, .takes small { grid-column: 1 / -1; font-size: .87rem; color: var(--dim) } .way .waits, .way li .waits { color: var(--waits) }
+  .way li::before { content: ""; position: absolute; left: .1rem; top: .72rem; width: .55rem; height: .55rem; border: 1.5px solid #4a4a4a; border-radius: 50%; background: #0a0a0a; z-index: 1 } .way li:not(:last-child)::after { content: ""; position: absolute; left: calc(.375rem - .5px); top: 1rem; bottom: -.9rem; width: 1px; background: #2c2c2c }
+  .way span { text-align: right; white-space: nowrap } .way .much { grid-column: 3 } .way .past { color: var(--soft) } .way .past::before { background: #8a8a8a; border-color: #8a8a8a } .way .now { color: var(--text) } .way .now b { font-weight: 500 } .way .now::before { background: var(--text); border-color: var(--text); box-shadow: 0 0 0 .22rem #ffffff26 } .way .again::before { content: "↩ " }
+  .takes { margin-top: .9rem; padding-top: .7rem; border-top: 1px solid #1f1f1f } .takes button { display: grid; grid-template-columns: 1.45rem minmax(0, 1fr) auto; align-items: center; width: 100%; padding: .35rem 0; text-align: left } .takes .sign { width: 1rem; height: 1rem; color: var(--dim) } .takes b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .takes button:hover b { text-decoration: underline; text-decoration-color: #5a5a5a; text-underline-offset: .22em } .takes span { color: var(--soft) }
+  .takes small { grid-column: 2 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .takes button > i { grid-column: 2 / -1; height: .2rem; margin: .3rem 0 .2rem; border-radius: 1rem; background: #2a2a2a; overflow: hidden } .takes .now { color: var(--text) } .takes i i { display: block; height: 100%; background: #e5e5e5; transition: width .4s }
+}
+
 #side { position: fixed; inset: 0 0 0 auto; width: var(--side); overflow: auto; padding: 1.4rem 1.7rem 2.5rem; border-left: 1px solid #1f1f1f; background: #0a0a0a; outline: 0; z-index: 2 }
 .row a { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.4rem; padding: 0 1.1rem 0 .9rem; border-radius: .55rem; text-decoration: none }
 .sign { flex: none; width: 1.2rem; height: 1.2rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round }
@@ -94,7 +106,7 @@ footer { position: fixed; bottom: 1.3rem; left: calc(50% + (var(--list) - var(--
 .add { display: flex; align-items: center; justify-content: center; gap: .5rem; width: 100%; margin-top: 1.6rem; padding: .7rem; border: 1px dashed #3a3a3a; border-radius: .8rem; color: var(--soft) } .add:hover { border-color: #6b6b6b; color: #fff } .who > .sign { padding: .1rem; color: var(--soft) }
 #side h2.words { font-size: 1.2rem; line-height: 1.35 }
 .who { display: flex; gap: .8rem } .who > svg, li.who svg { flex: none; width: 1.9rem; height: 1.9rem; overflow: visible } li.who button { display: grid !important; grid-template-columns: 1.6rem minmax(0, 1fr); column-gap: .8rem } li.who svg { width: 1.6rem; height: 1.6rem; grid-row: span 2; margin-top: .15rem }
-#side dl { display: grid; gap: 1.1rem; margin: 1.3rem 0 1.6rem } #side dt { color: var(--dim); font-size: .87rem; margin-bottom: .15rem } #side dd { margin: 0; white-space: pre-wrap } #side dd > * { white-space: normal } #side dd > .file { display: flex }
+#side .life { margin-top: 1.1rem } #side dl { display: grid; gap: 1.1rem; margin: 1.3rem 0 1.6rem } #side dt { color: var(--dim); font-size: .87rem; margin-bottom: .15rem } #side dd { margin: 0; white-space: pre-wrap } #side dd > * { white-space: normal } #side dd > .file { display: flex }
 #side ul, #side ol { list-style: none; padding: 0 } #side li { border-top: 1px solid #191919; content-visibility: auto; contain-intrinsic-size: auto 4rem }
 #side li > button { display: block; width: 100%; padding: .75rem 0; text-align: left } #side li > button:hover b { color: #fff } #side li b { font-weight: 500; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden } #side li small { font-size: .87rem; color: var(--dim) } #side li > button small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
 #side ol li { padding: .65rem 0; white-space: pre-wrap } #side ol small { display: block } #side ol .step { color: var(--dim); padding: .3rem 0; font-size: .93rem }
