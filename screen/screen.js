@@ -276,9 +276,11 @@ function stop() { cancelAnimationFrame(gliding); glide.to = null }
 function stage() {
   const svg = $("#stage"), had = document.activeElement?.closest?.("#stage .hit")?.dataset.key, rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
   const box = $("#life"); box.hidden = !canopy || !!side || !current()[1]; box.className = shown ? "" : "folded"; $("#unfold").ariaExpanded = shown
+  const low = !side && innerWidth - $("#list").offsetWidth < 36 * rem ? 2.1 * rem : 0 // no room for the tabs beside the name: they go below it
+  document.body.classList.toggle("low", low > 0); document.body.style.setProperty("--low", low + "px")
   const way = shown && !box.hidden ? 17.5 * rem : 0, beside = innerWidth - $("#list").offsetWidth - way > 46 * rem // else the dock goes below it
-  document.body.style.setProperty("--way", beside ? way + "px" : "0px"); box.style.maxHeight = (beside ? innerHeight - 1.3 * rem : $("footer").offsetTop - .8 * rem) - 4.3 * rem + "px"
-  const L = $("#list").offsetWidth + way, W = innerWidth - L - (side ? $("#side").offsetWidth : 0), H = innerHeight, x = L + W / 2, top = 4.6 * rem, room = H - $("#now").offsetHeight - $("#mode").offsetHeight - 6.7 * rem - top, y = top + room / 2, R = Math.max(90, Math.min(room / 2, H * .37, W * (side ? .25 : .29))), out = Math.min(R * 1.38, W / 2 - 3 * rem), me = 1.45 * rem
+  document.body.style.setProperty("--way", beside ? way + "px" : "0px"); box.style.maxHeight = (beside ? innerHeight - 1.3 * rem : $("footer").offsetTop - .8 * rem) - 4.3 * rem - low + "px"
+  const L = $("#list").offsetWidth + way, W = innerWidth - L - (side ? $("#side").offsetWidth : 0), H = innerHeight, x = L + W / 2, top = 4.6 * rem + low, room = H - $("#now").offsetHeight - $("#mode").offsetHeight - 6.7 * rem - top, y = top + room / 2, R = Math.max(90, Math.min(room / 2, H * .37, W * (side ? .25 : .29))), out = Math.min(R * 1.38, W / 2 - 3 * rem), me = 1.45 * rem
   $("#fold").ariaExpanded = L > way
   document.body.classList.toggle("tight", way > 0 && W < 21 * rem) // no room for both: the life of the promise, until it is folded
   if (mid) { view.x += (x - mid.x) * (1 - view.k); view.y += (y - mid.y) * (1 - view.k) } // the room changed: what is in its middle stays there

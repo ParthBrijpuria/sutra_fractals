@@ -1,6 +1,6 @@
 @font-face { font-family: Inter; src: url(inter.woff2); font-weight: 100 900 }
 /* waits: amber, works and done: green, always beside a word or a sign */
-:root { --text: #f5f5f5; --soft: #a3a3a3; --dim: #858585; --line: #ffffff14; --card: #131313; --waits: #fbbf24; --works: #34d399; --done: #34d399; --main: #346bf1; --side: 0px; --list: 0px; --way: 0px }
+:root { --text: #f5f5f5; --soft: #a3a3a3; --dim: #858585; --line: #ffffff14; --card: #131313; --waits: #fbbf24; --works: #34d399; --done: #34d399; --main: #346bf1; --side: 0px; --list: 0px; --way: 0px; --low: 0px }
 * { box-sizing: border-box; margin: 0 }
 [hidden] { display: none !important }
 html { font-size: clamp(15px, .3vw + 10.7px, 20px) }
@@ -25,7 +25,7 @@ h2 { font-size: 1.4rem; font-weight: 500; letter-spacing: -.02em; line-height: 1
 
 #stage { position: fixed; inset: 0; width: 100%; height: 100%; background: radial-gradient(circle, #ffffff12 1px, transparent 1.4px); cursor: grab; touch-action: none; user-select: none } #stage.held, #stage.held .hit { cursor: grabbing }
 body:has(#start:not([hidden])) #stage { background: none; cursor: default }
-#zoom { position: fixed; right: calc(1.3rem + var(--side)); bottom: 1.3rem; display: flex; padding: .2rem; border: 1px solid #222; border-radius: 9rem; background: #101010; font-size: .87rem; color: var(--soft) } #zoom.up { bottom: auto; top: 3.9rem }
+#zoom { position: fixed; right: calc(1.3rem + var(--side)); bottom: 1.3rem; display: flex; padding: .2rem; border: 1px solid #222; border-radius: 9rem; background: #101010; font-size: .87rem; color: var(--soft) } #zoom.up { bottom: auto; top: calc(3.9rem + var(--low)) }
 #zoom button { display: grid; place-items: center; min-width: 2rem; height: 2rem; border-radius: 9rem; transition: background .15s, color .15s } #zoom button:last-child { padding: 0 .75rem } #zoom button:enabled:hover { background: #1f1f1f; color: #fff } #zoom button:disabled { opacity: .4 }
 body.tight :is(#stage > *, #zoom) { visibility: hidden }
 #stage .hit { cursor: pointer; outline: 0 } #stage .hit > .big { fill: transparent; stroke: transparent; stroke-width: 18 }
@@ -41,8 +41,9 @@ header::before { content: ""; position: absolute; z-index: -1; inset: -.95rem -1
 header { isolation: isolate; min-height: 2.5rem; position: fixed; inset: .95rem calc(1.7rem + var(--side)) auto calc(1.7rem + var(--list)); display: flex; justify-content: space-between; align-items: center; gap: 2rem; pointer-events: none } header > * { pointer-events: auto }
 #which { display: flex; align-items: center; gap: .6rem; min-width: 0; font-weight: 500 } #which span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap } #fold { flex: none; display: grid; padding: .45rem; margin-left: -.45rem; color: var(--soft) } #fold:hover { color: #fff }
 #parts { display: flex; gap: .1rem; margin-right: -.8rem; font-size: .93rem } #parts button { padding: .35rem .8rem; border-radius: 9rem; color: var(--dim); transition: color .15s, background .15s } #parts button:hover { color: #fff } #parts button[aria-pressed=true] { background: #1c1c1c; color: #fff }
+body.low header { flex-wrap: wrap; row-gap: 0 } body.low #which { width: 100%; min-height: 2.5rem } body.low #parts { flex: 1; justify-content: space-between; margin: 0 -.3rem } body.low #parts button { padding: .35rem .3rem; white-space: nowrap }
 /* with the panel open they are its tabs */
-body.side header { z-index: 3 } body.side #parts { position: fixed; inset: 0 0 auto auto; width: var(--side); height: 3.95rem; margin: 0; padding: 0 1.1rem; align-items: center; justify-content: space-between; border: solid #1f1f1f; border-width: 0 0 1px 1px; background: #0a0a0a } body.side #parts button { padding: .35rem .65rem; white-space: nowrap }
+body.side header { z-index: 3 } body.side #parts { position: fixed; inset: 0 0 auto auto; width: var(--side); height: 3.95rem; margin: 0; padding: 0 1.1rem; align-items: center; justify-content: space-between; border: solid #1f1f1f; border-width: 0 0 1px 1px; background: #0a0a0a } body.side #parts button { padding: .35rem .5rem; white-space: nowrap }
 #list { position: fixed; inset: 0 auto 0 0; width: var(--list); display: none; flex-direction: column; padding: 1.1rem .7rem 0; border-right: 1px solid #1c1c1c; background: #0a0a0a } .list #list { display: flex }
 #list > div { flex: 1; overflow: auto; margin: 0 -.7rem; padding: 0 .7rem 1.5rem }
 #list button { display: block; width: 100%; padding: .45rem .7rem; border-radius: .5rem; text-align: left; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap } #list button:hover { background: #121212; color: #fff } #list button[aria-current] { background: #1a1a1a; color: #fff } #list :focus-visible { outline-color: #cfcfcf; outline-offset: -2px }
@@ -86,7 +87,7 @@ footer { position: fixed; bottom: 1.3rem; left: calc(50% + (var(--list) + var(--
 #refused, .refused { margin-bottom: .6rem; padding: .65rem .9rem; border: 1px solid #5c2b2b; border-radius: .7rem; background: #170a0a; color: #ff9d9d; max-height: 9rem; overflow: auto }
 
 /* the life of a promise: its way with the present phase, and what it takes */
-#life { position: fixed; left: calc(1.7rem + var(--list)); top: 4.3rem; width: 16.5rem; overflow: auto; scrollbar-width: thin; scrollbar-color: #333 transparent; outline-offset: -2px } #life.folded { width: auto } #life.folded div { display: none }
+#life { position: fixed; left: calc(1.7rem + var(--list)); top: calc(4.3rem + var(--low)); width: 16.5rem; overflow: auto; scrollbar-width: thin; scrollbar-color: #333 transparent; outline-offset: -2px } #life.folded { width: auto } #life.folded div { display: none }
 #unfold { display: flex; align-items: center; gap: .3rem; padding: .2rem 0; font-size: .87rem; color: var(--dim) } #unfold:hover { color: #fff } #unfold .sign { width: 1.1rem; height: 1.1rem; transition: rotate .15s } .folded #unfold .sign { rotate: -90deg }
 :is(#life, .life) { /* beside the canopy and in the panel */
   .way, .takes { list-style: none; padding: 0; font-size: .93rem; font-variant-numeric: tabular-nums } .way b, .takes b { display: block; font-weight: 400 }
