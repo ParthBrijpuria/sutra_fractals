@@ -177,6 +177,17 @@ def describe(call, folder):
     return IN_WORDS[call["name"]].format(about.replace(str(folder) + os.sep, "")[:200])
 
 
+def uses(doing):
+    """The resources that a tool call in plain words is about: its tool, and the file if there is one."""
+    for call, says in IN_WORDS.items():
+        head = says.removesuffix("{}")
+        about = doing[len(head):]
+        if doing.startswith(head) and not (call == "Read" and about.startswith(("http://", "https://"))):
+            tool = next(name for name, calls in TOOLS.items() if call in calls)
+            return [tool, about.replace(os.sep, "/")] if call in ("Read", "Write", "Edit") else [tool]
+    return []
+
+
 def die_together():
     """If this program is stopped hard, Windows stops its agents too. Otherwise they would go on alone, uncounted.
     shortcut: Windows only; elsewhere an agent outlives a hard stop, to be solved when the program has to run there."""

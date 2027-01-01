@@ -115,6 +115,31 @@ class Life(Case):
         self.assertEqual(canopy["promises"][less]["worked_out"]["standing"], "handed over")
         self.assertIn("Half is done.", self.agent.prompts[-1])
 
+    def test_the_way_of_a_promise_and_what_it_did(self):
+        c, doing = self.open(ASKS), iter([["Reads https://x.org"], ["Writes result.txt", "Searches the web for tides"], ["Reads result.txt"]])
+        stand_in = self.agent
+
+        def run(step, to, **more):
+            if to == "work":
+                step(next(doing), 0.01)
+            return stand_in(step=step, to=to, **more)
+        c.run = run
+        i, _ = self.ask(c)
+        c.reply("Person", "Research", i, "tell", "Tea")
+        self.settled(c)
+        c.reply("Person", "Research", i, "send back", "More.")
+        self.settled(c)
+        c.reply("Person", "Research", i, "send back", "More.")
+        self.settled(c)
+        c.reply("Person", "Research", i, "accept")
+        now = c.look("Research")["promises"][i]["worked_out"]
+        run_ = ["woke", "slept"]
+        self.assertEqual([w["what"] for w in now["way"]], ["asked", *run_, "answered", "told", *run_, "answered", *run_, "handed over", "sent back", *run_, "handed over", "sent back", *run_, "handed over", "closed"])
+        self.assertEqual([{k: v for k, v in now["way"][n].items() if k != "at"} for n in (1, 2, 3, -1)],
+                         [{"what": "woke", "to": "answer"}, {"what": "slept", "used": 0.1, "estimate": False, "failure": False}, {"what": "answered", "answer": "more", "question": True}, {"what": "closed", "as": "done"}])
+        self.assertAlmostEqual(sum(w.get("used", 0) for w in now["way"]), now["used"]["Intelligence"])
+        self.assertEqual(now["did"], {"Web tool": {"times": 2, "last": "Searches the web for tides"}, "File tool": {"times": 2, "last": "Reads result.txt"}, "result.txt": {"times": 2, "last": "Reads result.txt"}})
+
     def test_ending(self):
         c = self.open(YES, {**DONE, "answer": "no"})
         i, _ = self.ask(c)
@@ -303,6 +328,12 @@ class Agent(unittest.TestCase):
         self.assertEqual(set(agent.IN_WORDS), {t for tools in agent.TOOLS.values() for t in tools})
         self.assertEqual(agent.describe({"name": "Write", "input": {"file_path": str(Path("x") / "a {b}.md"), "content": "y"}}, Path("x")), "Writes a {b}.md")
 
+    def test_the_words_tell_which_resources_were_used(self):
+        for call, asked, used in (("Read", {"file_path": "a.md"}, ["File tool", "a.md"]), ("Write", {"file_path": str(Path("img") / "a.svg")}, ["File tool", "img/a.svg"]), ("Edit", {"file_path": "a.md"}, ["File tool", "a.md"]),
+                                  ("Glob", {"pattern": "*"}, ["File tool"]), ("Grep", {"pattern": "a.md"}, ["File tool"]), ("WebSearch", {"query": "a.md"}, ["Web tool"]), ("WebFetch", {"url": "https://a.md"}, ["Web tool"])):
+            self.assertEqual(agent.uses(agent.describe({"name": call, "input": asked}, Path("x"))), used)
+        self.assertEqual(agent.uses("Thinks"), [])
+
 
 class Record(Case):
     def test_only_added_to(self):
@@ -470,6 +501,8 @@ class Record(Case):
 
         def same(c):
             self.assertEqual(json.dumps(c.look("Research")), json.dumps(work_out("Research", c.rows("Research"))))
+            for p in c.look("Research")["promises"].values():
+                self.assertAlmostEqual(sum(w.get("used", 0) for w in p["worked_out"]["way"]), p["worked_out"]["used"].get("Intelligence", 0))
 
         c = self.open(start=50)
         c.run, seen = run, set()

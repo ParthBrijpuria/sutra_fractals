@@ -106,7 +106,7 @@ def work_out(name, rows, canopy=None):
             old = promises.get(d.get("replaces"))
             promises[id_] = {"from": name, "to": by, "will_be_true": d["will_be_true"], "rests_on": [], "worked_out": {
                 "standing": "asked", "closed_as": None, "turn": "from", "answer": None, "handover": None,
-                "used": {}, "used_since_yes": {}, "failures": 0, "waits_for_its_turn": False, "stuck": None, "replaces": d.get("replaces"), "kept": [], "number": len(promises) + 1,
+                "used": {}, "used_since_yes": {}, "failures": 0, "waits_for_its_turn": False, "stuck": None, "way": [], "did": {}, "replaces": d.get("replaces"), "kept": [], "number": len(promises) + 1,
                 "has_asked": bool(old and old["worked_out"]["has_asked"]),
                 "place": old["worked_out"]["place"] if old else id_}}
         elif what == "woke":
@@ -114,6 +114,10 @@ def work_out(name, rows, canopy=None):
         elif what == "step":
             canopy["worked_out"]["run_used"] += d["used"]  # an estimate, put right when the agent sleeps
             spend(p, INTELLIGENCE, d["used"])
+            for doing in d["doing"]:
+                for name_ in agent.uses(doing):
+                    if name_ in resources:
+                        now["did"][name_] = {"times": now["did"].get(name_, {"times": 0})["times"] + 1, "last": doing}
         elif what == "slept":
             canopy["worked_out"]["awake"] = None
             if d["used"] is not None:
@@ -157,6 +161,8 @@ def work_out(name, rows, canopy=None):
             now.update(standing="closed", turn=None, closed_as=d["as"], waits_for_its_turn=False, stuck=None, kept=d.get("kept", []))
             for name_ in now["kept"]:
                 resources[name_]["worked_out"]["kept"] = d["promise"]
+        if what != "step" and d.get("promise", id_) in promises:
+            promises[d.get("promise", id_)]["worked_out"]["way"].append({"at": at, "what": what, **in_short(what, d, canopy["worked_out"]["run_used"])})
 
     for r in resources.values():
         r["worked_out"]["held"] = 0
@@ -175,6 +181,17 @@ def work_out(name, rows, canopy=None):
         now["waits_for_its_turn"] = n > 0
         now["stuck"] = None if n or now["turn"] != "from" else why_stuck(canopy, promises[i])
     return canopy
+
+
+def in_short(what, d, run_used):
+    """What the way of a promise tells about an entry, besides when and what."""
+    if what == "woke":
+        return {"to": d["to"]}
+    if what == "slept":  # without the true cost, what its steps used is an estimate
+        return {"used": run_used if d["used"] is None else d["used"], "estimate": d["used"] is None, "failure": d["failure"]}
+    if what == "answered":
+        return {"answer": d["answer"], "question": any(n["resource"] == REPLY for n in d["needs"])}
+    return {"as": d["as"]} if what == "closed" else {}
 
 
 def waits_for_a_reply(p):
