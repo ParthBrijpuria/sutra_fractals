@@ -35,7 +35,7 @@ class Door(BaseHTTPRequestHandler):
         elif url.path == "/list":
             self.answer(lambda: self.send_json(200, self.canopies.list(query.get("for", ""), query.get("has", ""), int(query.get("most", 50)))))
         elif url.path == "/canopy":
-            self.answer(lambda: self.send_canopy(query.get("name", ""), int(query.get("since", 0))))
+            self.answer(lambda: self.send_canopy(query.get("name", ""), int(query.get("since", 0)), max(1, int(query.get("most", 10)))))
         else:
             self.send_json(404, {"refused": "There is nothing here."})
 
@@ -69,17 +69,26 @@ class Door(BaseHTTPRequestHandler):
         except Exception as e:
             self.send_json(500, {"refused": f"Something broke: {type(e).__name__}: {e}"})
 
-    def send_canopy(self, name, since):
-        rows = self.canopies.rows(name)
-        if rows[-1][0] <= since:
-            return self.send_json(200, None)
-        canopy = self.canopies.look(name)
-        for r in canopy["resources"].values():
-            r["worked_out"]["file"] = bool(self.canopies.file(canopy, r["what_it_is"].split(": ")[0]))
-        canopy["worked_out"]["folder"] = str(self.canopies.files_of(canopy))
-        self.send_json(200, {"canopy": canopy, "last": rows[-1][0], "record": [
-            {"id": i, "at": at, "by": by, "what": what, "promise": i if what == "asked" else d.get("promise"), "words": tell(what, d)}
-            for i, at, by, what, d in rows if i > since]})
+    def send_canopy(self, name, since, most):
+        """The canopy as it is, without what is long over: a canopy that lives long is as quick to open as a young one."""
+        with self.canopies.lock:
+            canopy, last = self.canopies.look(name), self.canopies.known[name][0]
+            if last <= since:
+                return self.send_json(200, None)
+            over = [i for i, p in canopy["promises"].items() if p["worked_out"]["standing"] == "closed"][:-most]
+            made = [n for n, r in canopy["resources"].items() if r["worked_out"]["made_by"]][:-most]
+            rows = self.canopies.rows(name, since, -1 if since else most * 10 + 1)
+            more = {"promises": bool(over), "resources": bool(made), "record": not since and len(rows) > most * 10}
+            left_out = {*over}, {*made}
+            data = json.dumps({
+                "canopy": {**canopy, "promises": {i: p for i, p in canopy["promises"].items() if i not in left_out[0]},
+                           "resources": {n: {**r, "worked_out": {**r["worked_out"], "file": bool(self.canopies.file(canopy, n))}}
+                                         for n, r in canopy["resources"].items() if n not in left_out[1]},
+                           "worked_out": {**canopy["worked_out"], "folder": str(self.canopies.files_of(canopy))}},
+                "last": last, "more": more, "record": [
+                    {"id": i, "at": at, "by": by, "what": what, "promise": i if what == "asked" else d.get("promise"), "words": tell(what, d)}
+                    for i, at, by, what, d in rows[1 if more["record"] else 0:]]})
+        self.send(200, data.encode(), "application/json")
 
     def send_screen(self, file):
         path = (HERE / "screen" / file).resolve()

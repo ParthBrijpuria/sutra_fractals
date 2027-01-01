@@ -1,15 +1,18 @@
 """python -m unittest    A stand-in takes the place of the agent, so nothing here costs intelligence."""
 import json
+import random
 import sqlite3
 import statistics
 import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 from pathlib import Path
 
 import agent
-from canopy import Canopies, Refused
+import server
+from canopy import Canopies, Refused, work_out
 
 YES = {"answer": "yes", "words": "I can.", "will_be_true": "", "rests_on": [{"resource": "Intelligence", "how_much": 1}], "needs": []}
 DONE = {"answer": "hand over", "words": "Here.", "will_be_true": "", "rests_on": [], "needs": [], "used": [], "checked": "I read it again.",
@@ -366,6 +369,116 @@ class Record(Case):
             took.append(time.perf_counter() - t)
         print(f"opening 10,000: {opened * 1000:.0f} ms; the list: {statistics.median(took) * 1000:.1f} ms")
         self.assertLess(statistics.median(took), 0.05)
+
+    def test_what_is_kept_is_what_the_record_says(self):
+        """After many mixed steps, a step that was taken back and a hard stop: the kept state is the whole record worked through anew."""
+        dice = random.Random(2)
+        more = {**YES, "answer": "more", "needs": [{"resource": "Intelligence", "how_much": 1}]}
+        says = {"answer": [YES, YES, YES, None, {**YES, "answer": "part", "will_be_true": "Less."}, more, {**YES, "answer": "no"}],
+                "work": [DONE, DONE, DONE, None, {**DONE, "answer": "more", "needs": more["needs"]}, {**DONE, "answer": "no"}]}
+
+        def run(prompt, to, tools, folder, limit, step, started):
+            started(lambda: None)
+            step(["Reads something"], 0.01)
+            (folder / "result.txt").write_text("text")
+            return {"reply": dice.choice(says[to]), "used": 0.02, "error": None}
+
+        def same(c):
+            self.assertEqual(json.dumps(c.look("Research")), json.dumps(work_out("Research", c.rows("Research"))))
+
+        c = self.open(start=50)
+        c.run, seen = run, set()
+        for n in range(150):
+            canopy = self.settled(c)
+            still = [(i, p) for i, p in canopy["promises"].items() if p["worked_out"]["standing"] != "closed"]
+            try:
+                if not still or dice.random() < 0.2:
+                    c.ask("Person", "Research", f"Ask {n}", replaces=dice.choice(still)[0] if still and dice.random() < 0.7 else None)
+                elif dice.random() < 0.1:
+                    c.give("Person", "Research", "Intelligence", "used up", 1)
+                else:
+                    c.reply("Person", "Research", still[0][0], dice.choice(["yes", "accept", "accept", "send back", "end", "go on"]), "Better.")
+            except Refused:
+                pass
+            if n % 40 == 20:
+                with self.assertRaises(ZeroDivisionError), c.together():
+                    c.add("Research", "Person", "given", what_it_is="Never: there", use_counts="copied", how_much=None)
+                    c.look("Research")
+                    1 / 0
+            self.settled(c)
+            same(c)
+            if n == 75:
+                c.db.close()
+                c = self.open(start=None)
+                c.run = run
+            seen |= {r[3] for r in c.rows("Research")} | {p["worked_out"]["closed_as"] for p in c.look("Research")["promises"].values()}
+        self.assertGreater(seen, {"said yes", "handed over", "sent back", "go on", "done", "failed", "let go", "answered with no", "replaced by another promise"})
+
+    def test_the_record_for_the_agent_grows_and_is_mended(self):
+        c = self.open()
+        file = c.files_of(c.look("Research")) / "record.txt"
+        for n in range(4):
+            i, _ = self.ask(c, f"Ask {n}.")
+            if n == 1:
+                file.write_text("Somebody wrote over it.")
+            if n == 2:
+                file.unlink()
+            c.reply("Person", "Research", i, "accept")
+        told = file.read_text(encoding="utf-8")
+        self.assertEqual([told.count(f"Ask {n}.") for n in range(4)], [1, 1, 1, 1])
+        self.assertNotIn("Somebody", told)
+
+
+class Door(Case):
+    """What the screen gets, over HTTP."""
+
+    def get(self, c, path):
+        server.Door.canopies = c
+        s = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Door)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{s.server_port}{path}", headers={"X-Door": "1"})) as r:
+                body = r.read()
+                return json.loads(body) if "json" in r.headers["Content-Type"] else body
+        finally:
+            s.shutdown()
+            s.server_close()
+
+    def test_a_canopy_that_lived_long_is_sent_in_part(self):
+        c = self.open(start=50)
+        for n in range(6):
+            i, _ = self.ask(c, f"Ask {n}.")
+            if n < 5:
+                c.reply("Person", "Research", i, "accept")
+        got = self.get(c, "/canopy?name=Research&most=2")
+        self.assertEqual([p["will_be_true"] for p in got["canopy"]["promises"].values()], ["Ask 3.", "Ask 4.", "Ask 5."])  # what is open is always there
+        self.assertEqual(got["more"], {"promises": True, "resources": False, "record": True})
+        self.assertEqual((len(got["record"]), got["record"][-1]["id"]), (20, got["last"]))
+        self.assertIsNone(self.get(c, f"/canopy?name=Research&since={got['last']}"))
+        everything = self.get(c, "/canopy?name=Research&most=100")
+        self.assertEqual((len(everything["canopy"]["promises"]), len(everything["record"]), everything["more"]),
+                         (6, len(c.rows("Research")), {"promises": False, "resources": False, "record": False}))
+
+
+class Long(Case):
+    def test_the_300th_promise(self):
+        """The program's own part, and opening the canopy, take at most twice as long as at the start."""
+        c, took, opened = self.open(start=1000), [], []
+        server.Door.canopies, sent = c, []
+        door = type("Door", (), {"canopies": c, "send": lambda _, status, body, kind: sent.append(len(body))})()
+        for n in range(300):
+            t = time.perf_counter()
+            i, _ = self.ask(c, f"Write text {n}.")
+            c.reply("Person", "Research", i, "accept")
+            took.append(time.perf_counter() - t)
+            t = time.perf_counter()
+            server.Door.send_canopy(door, "Research", 0, 10)
+            opened.append(time.perf_counter() - t)
+        early, late, young, old = (statistics.median(x) * 1000 for x in (took[:20], took[-20:], opened[:20], opened[-20:]))
+        print(f"\none promise: {early:.1f} ms at the start, {late:.1f} ms as the 300th; opening the canopy: {young:.1f} ms and {old:.1f} ms, {sent[9]} and {sent[-1]} bytes")
+        self.assertLess(late, early * 2 + 5)
+        self.assertLess(old, young * 2 + 5)
+        self.assertLess(sent[-1], sent[9] * 1.5)
 
 
 if __name__ == "__main__":

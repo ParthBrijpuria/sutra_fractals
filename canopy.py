@@ -20,8 +20,9 @@ AT_THE_START = [
     "Web tool: search the web and read public web pages",
     "Record: everything that happened in this canopy, in order, in the file record.txt",
 ]
-OLD_NAMES = {"Files": "File tool", "Web": "Web tool"}  # so the first canopies have them in their record; they are read with the new names
-RECORD = "record.txt"  # written anew for every run, so that the agent can read it
+OLD_NAMES = {"Files": "File tool", "Web": "Web tool"}  # so the first canopies have them in their record
+IN_MEMORY = 1000  # canopies whose state is kept; any other is worked out from its record when it is needed
+RECORD = "record.txt"  # the record in words, for the agent
 SMALLEST = 0.02  # less intelligence than one step of an agent usually takes; no agent is started on it
 TRIES = 3  # so many failures in a row, then the canopy waits until somebody says "go on"
 
@@ -52,10 +53,11 @@ def amount(value):
 
 # ---------- what is worked out from the record ----------
 
-def work_out(name, rows):
-    """The canopy as its record leaves it. The parts of the model are plain keys; the rest is under worked_out."""
-    promises, resources = {}, {}
-    canopy = {"name": name, "promises": promises, "resources": resources, "worked_out": {"awake": None, "folder": None, "run_used": 0}}
+def work_out(name, rows, canopy=None):
+    """The canopy as its record leaves it. The parts of the model are plain keys; the rest is under worked_out.
+    With a canopy worked out before, only what happened since then is needed: the same canopy is brought up to date."""
+    canopy = canopy or {"name": name, "promises": {}, "resources": {}, "worked_out": {"awake": None, "awake_since": None, "folder": None, "run_used": 0}}
+    promises, resources = canopy["promises"], canopy["resources"]
 
     def spend(p, name_, much):
         if name_ in resources:
@@ -78,6 +80,9 @@ def work_out(name, rows):
         if what in ("started", "moved"):
             canopy["worked_out"]["folder"] = d.get("folder") or str(id_)  # the first canopies had a number
         elif what == "given":
+            old = handle(d["what_it_is"])
+            new = d["what_it_is"].replace(old, OLD_NAMES.get(old, old), 1)
+            d["what_it_is"] = new if new in AT_THE_START else d["what_it_is"]
             own(d["what_it_is"], d["use_counts"], d["how_much"])
             if ": " in d["what_it_is"]:  # the last words about a resource count
                 resources[handle(d["what_it_is"])]["what_it_is"] = d["what_it_is"]
@@ -92,7 +97,7 @@ def work_out(name, rows):
                 "used": {}, "used_since_yes": {}, "failures": 0, "waits_for_its_turn": False, "stuck": None, "replaces": d.get("replaces"),
                 "place": old["worked_out"]["place"] if old else id_}}
         elif what == "woke":
-            canopy["worked_out"].update(awake=d["promise"], run_used=0)
+            canopy["worked_out"].update(awake=d["promise"], awake_since=at, run_used=0)
         elif what == "step":
             canopy["worked_out"]["run_used"] += d["used"]  # an estimate, put right when the agent sleeps
             spend(p, INTELLIGENCE, d["used"])
@@ -104,6 +109,9 @@ def work_out(name, rows):
         elif what == "answered":
             now["answer"] = d
             now["turn"] = "to"
+            for x in d["rests_on"]:
+                if x["resource"] not in resources:
+                    x["resource"] = OLD_NAMES.get(x["resource"], x["resource"])
             if d["answer"] in ("yes", "part"):
                 p["rests_on"], now["used_since_yes"] = d["rests_on"], {}
             if d["answer"] == "yes":
@@ -125,8 +133,10 @@ def work_out(name, rows):
         elif what == "go on":
             now["failures"] = 0
         elif what == "closed":
-            now.update(standing="closed", turn=None, closed_as=d["as"])
+            now.update(standing="closed", turn=None, closed_as=d["as"], waits_for_its_turn=False, stuck=None)
 
+    for r in resources.values():
+        r["worked_out"]["held"] = 0
     for p in promises.values():
         p["worked_out"]["holds"] = holds = {}
         if p["worked_out"]["standing"] != "closed":
@@ -246,6 +256,8 @@ class Canopies:
         # for the list: each canopy's last entry and whose turn it is; only the changed ones are looked at again
         self.listed = {c: (last, ()) for c, last in self.db.execute("select canopy, max(id) from record group by canopy")}
         self.changed = set(self.with_an_open_promise())
+        self.known = {}  # canopy: its last entry and its state up to there, the one used last at the end
+        self.told_up_to = {}  # canopy: the last entry in its record.txt, and how that file looked then
 
     def add(self, canopy, by, what, **details):
         self.changed.add(canopy)
@@ -262,31 +274,38 @@ class Canopies:
                 self.db.execute("commit")
             except BaseException:
                 self.db.execute("rollback")
+                self.known.clear()  # it may hold what was just taken back
                 raise
 
-    def rows(self, canopy):
+    def rows(self, canopy, since=0, most=-1):
+        """What happened in a canopy after an entry, in order; the latest `most` of it."""
         with self.lock:
-            found = self.db.execute("select id, at, by, what, details from record where canopy=? order by id", (canopy,)).fetchall()
-        if not found:
-            raise Refused(f"There is no canopy called {canopy}.")
-        if any(what == "given" and '"Files: read and write files in' in d for _, _, _, what, d in found):
-            for old, new in OLD_NAMES.items():
-                found = [(*r, d.replace(f'"what_it_is": "{old}: ', f'"what_it_is": "{new}: ').replace(f'"resource": "{old}"', f'"resource": "{new}"')) for *r, d in found]
-        return [(i, at, by, what, json.loads(d)) for i, at, by, what, d in found]
+            found = self.db.execute("select id, at, by, what, details from record where canopy=? and id>? order by id desc limit ?", (canopy, since, most)).fetchall()
+        return [(i, at, by, what, json.loads(d)) for i, at, by, what, d in reversed(found)]
 
     def look(self, canopy):
-        return work_out(canopy, self.rows(canopy))
+        """The canopy as it is now. It is kept and goes on changing: use it only while you hold the lock."""
+        with self.lock:
+            last, known = self.known.pop(canopy, (0, None))
+            new = self.rows(canopy, last)
+            if new:
+                last, known = new[-1][0], work_out(canopy, new, known)
+            if not known:
+                raise Refused(f"There is no canopy called {canopy}.")
+            self.known[canopy] = last, known
+            if len(self.known) > IN_MEMORY:
+                del self.known[next(iter(self.known))]
+            return known
 
     def list(self, by, has="", most=50):
         """Name and state of the canopies whose name has these letters: those that wait for `by` first, then those that work; the latest first."""
         with self.lock:
             for name in self.changed:
                 try:
-                    rows = self.rows(name)
+                    promises = self.look(name)["promises"].values()
                 except Refused:  # its start was taken back
                     continue
-                turns = {p["to"] for p in work_out(name, rows)["promises"].values() if p["worked_out"]["turn"] == "to" or p["worked_out"]["stuck"]}
-                self.listed[name] = rows[-1][0], turns
+                self.listed[name] = self.known[name][0], {p["to"] for p in promises if p["worked_out"]["turn"] == "to" or p["worked_out"]["stuck"]}
             self.changed.clear()
             has = has.lower()
             found = heapq.nsmallest(most + 1, ((0 if by in turns else 1 if name in self.agents else 2, -last, name)
@@ -433,12 +452,12 @@ class Canopies:
                         return
                     promise, to, limit = due
                     prompt = agent.prompt(canopy, promise, to, limit, self.told(name, canopy, promise))
+                    tools, folder = list(canopy["resources"]), self.files_of(canopy)
                     self.agents[name] = None
                     self.add(name, name, "woke", promise=promise, to=to, limit=limit)
                 try:
-                    lines = [f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(at))} {by}: {tell(what, d)}\n" for _, at, by, what, d in self.rows(name)]
-                    (self.files_of(canopy) / RECORD).write_text("".join(lines), encoding="utf-8")
-                    done = self.run(prompt=prompt, to=to, tools=list(canopy["resources"]), folder=self.files_of(canopy), limit=limit,
+                    self.write_record(name, folder / RECORD)
+                    done = self.run(prompt=prompt, to=to, tools=tools, folder=folder, limit=limit,
                                     step=lambda doing, used: self.step(name, promise, doing, used),
                                     started=lambda stop: self.started(name, promise, stop))
                 except Exception as e:  # whatever breaks in a run has to show in the record
@@ -452,13 +471,24 @@ class Canopies:
             self.agents.pop(name, None)
             raise
 
+    def write_record(self, name, file):
+        """The record in words, for the agent. Only what is new is added, unless somebody else has changed the file."""
+        last, looked = self.told_up_to.get(name, (0, None))
+        looks = lambda: (file.stat().st_size, file.stat().st_mtime_ns)
+        if not looked or not file.exists() or looks() != looked:
+            last = 0
+        new = self.rows(name, last)
+        with file.open("a" if last else "w", encoding="utf-8") as f:
+            f.writelines(f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(at))} {by}: {tell(what, d)}\n" for _, at, by, what, d in new)
+        self.told_up_to[name] = new[-1][0], looks()
+
     def told(self, name, canopy, promise):
         """What happened with a promise and those it replaced, for the agent."""
         chain = set()
         while promise:
             chain.add(promise)
             promise = canopy["promises"][promise]["worked_out"]["replaces"]
-        return [f"{by}: {tell(what, d)}" for i, _, by, what, d in self.rows(name)
+        return [f"{by}: {tell(what, d)}" for i, _, by, what, d in self.rows(name, min(chain) - 1)
                 if (i in chain or d.get("promise") in chain) and what not in ("woke", "step")]
 
     def step(self, name, promise, doing, used):

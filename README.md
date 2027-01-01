@@ -11,7 +11,8 @@ The whole model is three things:
 | **Resource** | its owner, what it is, how use counts (used up, comes back, copied), how much |
 
 Only the **record** of each canopy is stored, and it is only added to. Everything else is worked out from it.
-The agent finds a copy of its canopy's record in `record.txt` in its folder, written anew for every run.
+What was worked out is kept in memory and goes on from there with each new entry, so a canopy stays fast however long it lives; after a start of the program it is worked out again.
+The agent finds a copy of its canopy's record in `record.txt` in its folder, brought up to date before every run.
 
 ## Start
 
@@ -38,7 +39,7 @@ Every request carries the header `X-Door: 1`. A refusal has a status of 400 or m
 | Request | What |
 |---|---|
 | `GET /list?for=Person&has=tide&most=50` | `{canopies: [{name, state}], more}`: the canopies whose name contains `has` (empty: all). `state` is `waits` (for the side named in `for`: its turn, or the promise is stuck), `works` (an agent is awake) or `sleeps`; in this order, in each the one in which something happened last first. `more`: there are more than `most` |
-| `GET /canopy?name=N&since=ID` | `null` if nothing happened after entry `ID`; else `{canopy, last, record}`. `last` is the next `since`; `record` holds only the new entries. Ask about once a second |
+| `GET /canopy?name=N&since=ID&most=10` | `null` if nothing happened after entry `ID`; else `{canopy, last, record, more}`. `last` is the next `since`; `record` holds only the new entries. Ask about once a second. Everything open is in it, but only the latest `most` closed promises, the latest `most` resources that a promise made and, with `since=0`, the latest 10 × `most` entries; `more: {promises, resources, record}` says what there is more of: ask with a larger `most` |
 | `GET /files/N/path` | a file of the canopy, shown as a stranger's page (it can't use the door). Needs no header |
 | `POST /start` | `{by, name, how_much}` |
 | `POST /ask` | `{by, of, will_be_true, replaces?}` gives `{promise: id}`. With `replaces`, the old promise is closed and this one takes its place: that is how one asks for less |
@@ -47,7 +48,7 @@ Every request carries the header `X-Door: 1`. A refusal has a status of 400 or m
 
 `by` is the side that acts; the person on the screen is `Person`.
 
-`canopy` is `{name, promises: {id: promise}, resources: {name: resource}, worked_out: {awake, folder}}`; `awake` is the id of the promise an agent works on now, or null.
+`canopy` is `{name, promises: {id: promise}, resources: {name: resource}, worked_out: {awake, awake_since, folder}}`; `awake` is the id of the promise an agent works on now, or null; `awake_since` is when an agent woke last.
 
 - **promise**: `from`, `to`, `will_be_true`, `rests_on: [{resource, how_much}]`, and in `worked_out`:
   - `standing`: `asked`, `agreed`, `handed over` or `closed`; `closed_as`: `done`, `failed`, `let go`, `answered with no` or `replaced by another promise`
