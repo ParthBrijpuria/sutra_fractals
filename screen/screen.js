@@ -204,7 +204,7 @@ function phases(p) { // [{s: how long, used, about: an estimate, from: it runs s
     if (asked && what !== "slept") { all[now].waited += at - asked; asked = null }
     if (now === 3) all[3].s += at - held
     if (what === "woke") run = { at, in: d.to === "work" ? now = 2 : now }
-    else if (what === "slept") { const a = all[run.in]; a.s += at - run.at; a.used += d.used; a.about ||= d.estimate; run = null; if (now === 2) now = 1 } // comes after "closed" when the agent was stopped
+    else if (what === "slept") { const a = all[run.in]; a.s += at - run.at; a.used += d.used; a.about ||= d.estimate; run = null } // comes after "closed" when the agent was stopped
     else if (what === "answered") d.answer === "yes" ? now = 1 : d.answer !== "no" && (asked = at)
     else if (what === "told") now = 0
     else if (what === "said yes") now = 1
@@ -236,8 +236,8 @@ function life(id, p) {
   })
   return [h("ol.way", {}, all.map(row)), takes.length > 0 && h("ul.takes", { "aria-label": "What it takes" }, takes)].filter(Boolean)
 }
-let shown = true // the life of the present promise, beside the canopy
-try { shown = localStorage.getItem("life") !== "folded" } catch { /* not kept: it starts unfolded */ }
+let shown = innerWidth >= 600 // the life of the present promise, beside the canopy
+try { shown = (localStorage.getItem("life") || (shown ? "open" : "folded")) === "open" } catch { /* not kept: it starts as the room allows */ }
 $("#unfold").onclick = () => {
   shown = !shown
   try { localStorage.setItem("life", shown ? "open" : "folded") } catch { /* not kept, but it still folds */ }
@@ -280,6 +280,7 @@ function stage() {
   document.body.style.setProperty("--way", beside ? way + "px" : "0px"); box.style.maxHeight = (beside ? innerHeight - 1.3 * rem : $("footer").offsetTop - .8 * rem) - 4.3 * rem + "px"
   const L = $("#list").offsetWidth + way, W = innerWidth - L - (side ? $("#side").offsetWidth : 0), H = innerHeight, x = L + W / 2, top = 4.6 * rem, room = H - $("#now").offsetHeight - $("#mode").offsetHeight - 6.7 * rem - top, y = top + room / 2, R = Math.max(90, Math.min(room / 2, H * .37, W * (side ? .25 : .29))), out = Math.min(R * 1.38, W / 2 - 3 * rem), me = 1.45 * rem
   $("#fold").ariaExpanded = L > way
+  document.body.classList.toggle("tight", way > 0 && W < 21 * rem) // no room for both: the life of the promise, until it is folded
   if (mid) { view.x += (x - mid.x) * (1 - view.k); view.y += (y - mid.y) * (1 - view.k) } // the room changed: what is in its middle stays there
   mid = { x, y, wide: out, high: R, left: L }; $("#zoom").classList.toggle("up", W < 67 * rem); frame() // no room beside the dock: it goes up
   const now = performance.now(), sync = s => `animation-delay:-${now % (s * 1000)}ms` // drawing again must not restart the motion
