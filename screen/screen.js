@@ -7,7 +7,7 @@ let canopy = null, record = []
 let mode = null      // where typed words go: null is a new ask, else a promise: {of, verb, label, hint, text, send, fits}
 let deep = 10        // so many closed promises and made resources are here, and ten times as many entries
 let older = {}       // of what there is more: {promises, resources, record}
-let side = null      // what the panel shows: ["record"], ["promises"], ["resources"], ["promise", id] or ["resource", name]
+let side = null      // what the panel shows: ["overview"], ["record"], ["promises"], ["resources"], ["promise", id] or ["resource", name]
 let from = null      // where the agent stood, so that it can walk
 
 /* ---------- small tools ---------- */
@@ -36,14 +36,14 @@ const FIGURES = [ // [colour, outline in a box of 48, how far down the eyes are,
   ["#ff4d8d", "M0 24a24 24 0 1 1 48 0a24 24 0 1 1-48 0"], ["#a66bff", "M14 8Q24-5 34 8Q43 20 47 33Q51 47 34 47H14Q-3 47 1 33Q5 20 14 8Z", 4], ["#5a90ff", "M24 0C44 0 48 4 48 24S44 48 24 48S0 44 0 24S4 0 24 0Z"],
   ["#1fd8e8", "M24 4C38-7 55 10 44 24C55 38 38 55 24 44C10 55-7 38 4 24C-7 10 10-7 24 4Z"], ["#d4f03c", "M17 7H31A17 17 0 0 1 31 41H17A17 17 0 0 1 17 7Z"], ["#ffffff", "M0 33V26C0 12 10 2 24 2S48 12 48 26V33Q48 45 36 45H12Q0 45 0 33Z", 1],
   ["#ff9a4d", polygon(6, 15.5), 0, 18], ["#ffd84d", petals(6, 14.8, 10) + polygon(6, 17)], ["#7cc9ff", "M24 3C36 14 43 24 43 31.7A19 14 0 0 1 5 31.7C5 24 12 14 24 3Z", 6, 5], ["#ff7466", "M5 36V31a19 19 0 0 1 38 0V36Z", 6, 10], ["#f08bff", polygon(4, 17), 0, 18], ["#c3b5fd", "M7 5L19 12H29L41 5V30A17 13 0 0 1 7 30Z", 2, 10]]
-const agentOf = id => FIGURES[([...name].reduce((sum, c) => (sum * 31 + c.codePointAt(0)) >>> 0, 7) + canopy.promises[id].worked_out.number) % FIGURES.length]
-function figure(id, does, more = {}) { // does: "types", "reads", "waits", "sleeps" or "" (looks at you)
-  const [fill, d, low = 0, edge = 0] = agentOf(id)
+const agentOf = p => FIGURES[([...p.from].reduce((sum, c) => (sum * 31 + c.codePointAt(0)) >>> 0, 7) + p.worked_out.number) % FIGURES.length]
+function figure(p, does, more = {}) { // does: "types", "reads", "waits", "sleeps" or "" (looks at you)
+  const [fill, d, low = 0, edge = 0] = agentOf(p)
   const eye = side => h("g", { transform: `translate(${side * 8} 0)` }, h("g.eye" + (side < 0 ? ".l" : ".r"), more, does === "waits" ? h("circle", { r: 3.6, fill: "#0a0a0a" }) : h("path", { d: does === "sleeps" ? "M-4 1H4" : "M0-4.8V4.8", stroke: "#0a0a0a", "stroke-width": does === "sleeps" ? 3.6 : 5.25, "stroke-linecap": "round" })))
   return h("g.agent" + (does && "." + does), {}, h("path.body", { d, fill, stroke: fill, "stroke-width": edge, "stroke-linejoin": "round" }), h("g", { transform: `translate(24 ${24 + low})` }, h("g.look", more, eye(-1), eye(1))))
 }
 const doing = p => !isOpen(p) ? "sleeps" : needsMe(p) ? "waits" : ({ answer: "reads", work: "types" })[p.worked_out.awake?.to] || ""
-const icon = (id, p) => h("svg", { viewBox: "0 0 48 48", "aria-hidden": "true" }, figure(id, doing(p)))
+const icon = p => h("svg", { viewBox: "0 0 48 48", "aria-hidden": "true" }, figure(p, doing(p)))
 const isOpen = p => p.worked_out.standing !== "closed"
 const fileURL = file => "/files/" + [name, ...file.split("/")].map(encodeURIComponent).join("/")
 
@@ -97,7 +97,7 @@ async function look() {
 async function showOlder() { deep *= 3; last = 0; await look() }
 const latest = async () => (await theList("", 1)).canopies[0]?.name
 async function choose(n) {
-  name = n; last = 0; deep = 10; seen = null; canopy = null; record = []; from = null; view = { x: 0, y: 0, k: 1 }
+  name = n; last = 0; deep = 10; seen = null; allKept = false; canopy = null; record = []; from = null; view = { x: 0, y: 0, k: 1 }
   setMode(null); field.value = ""; show(null); refused(null)
   history.replaceState(null, "", n ? "#" + encodeURIComponent(n) : location.pathname)
   $("#which span").textContent = n || ""; lookAtAll().catch(() => {})
@@ -177,7 +177,7 @@ function draw() {
     const made = (w.standing === "handed over" || w.closed_as === "done") && w.handover ? works(id, w.handover.made) : []
     const mine = needsMe(p), all = () => show(["promise", +id])
     n.className = mine || made.length > 1 ? "tall" : "" // files and actions get a row of their own
-    n.replaceChildren(icon(id, p), h("div.about", { tabindex: -1 },
+    n.replaceChildren(icon(p), h("div.about", { tabindex: -1 },
       h("h1", {}, h("button.title", { type: "button", onclick: all }, title)),
       h("p.state", {}, h("span." + tone(p), {}, standing(p)), h("span", { id: "clock", "data-from": w.awake ? phases(p).all.find(a => a.from).from : null }), !mine && text && h("span.step" + (step ? ".now" : ""), { title: text }, text)),
       offer && h("p.dim.words", {}, (w.standing === "asked" ? "You asked: " : "It promised: ") + brief(p.will_be_true)),
@@ -300,7 +300,7 @@ function stage() {
       all.push(hit("p" + i, `${standing(q)}: ${cut(brief(q.will_be_true), 300)}`, () => show(["promise", +i]),
         path(curve(x - R, y, x, Y) + (done ? curve(x, Y, x + R, y) : ""), "transparent", { "stroke-width": Math.min(18, step * .9) }),
         h("path.lit", { d: curve(x - R, y, x, Y), fill: "none", stroke: done ? kept : "#2c2c2c", "stroke-width": 1.1 }), done && h("path.lit", { d: curve(x, Y, x + R, y), fill: "none", stroke: kept, "stroke-width": 1.1 }),
-        h("circle", { cx: x, cy: Y, r: small * 1.25, fill: "#0a0a0a" }), h("g", { transform: `translate(${x - small} ${Y - small}) scale(${small / 24})` }, figure(i, "sleeps")), // the agent that did it
+        h("circle", { cx: x, cy: Y, r: small * 1.25, fill: "#0a0a0a" }), h("g", { transform: `translate(${x - small} ${Y - small}) scale(${small / 24})` }, figure(q, "sleeps")), // the agent that did it
         made.slice(0, 5).map((_, j) => h("path.gem", { d: `M${beside + j * size * 3} ${Y - size * 1.4}l${size * 1.4} ${size * 1.4}l${-size * 1.4} ${size * 1.4}l${-size * 1.4} ${-size * 1.4}z`, fill: "#d6d6d6" }))))
       if (step > rem * 1.6) names.push(h("text", { x: beside + Math.min(5, made.length) * size * 3, y: Y - 7, style: "text-anchor:start;font-size:.8rem;pointer-events:none" }, cut(done ? handle(made[0]) + (made.length > 1 ? ` +${made.length - 1}` : "") : standing(q), Math.floor(R * .62 / (rem * .45)))))
     })
@@ -317,7 +317,7 @@ function stage() {
     if (has.length > 5) { const [X, Y] = spot(places - 1); all.push(hit("more", `${has.length - 4} more resources`, () => show(["resources"]), h("circle", { cx: X, cy: Y, r: 15, fill: "transparent" }), h("text", { x: X, y: Y + 5 }, `+${has.length - 4}`))) }
 
     // the agent stands where its promise is; when that is over, it sleeps at the door
-    const at = open ? px : x - R, tall = 2.6 * rem, agent = p && h("g.point", {}, h("circle", { cx: at, cy: y, r: tall * .68, fill: "#0a0a0a" }), h("g", { transform: `translate(${at - tall / 2} ${y - tall / 2}) scale(${tall / 48})` }, figure(id, doing(p), { style: sync(6) })))
+    const at = open ? px : x - R, tall = 2.6 * rem, agent = p && h("g.point", {}, h("circle", { cx: at, cy: y, r: tall * .68, fill: "#0a0a0a" }), h("g", { transform: `translate(${at - tall / 2} ${y - tall / 2}) scale(${tall / 48})` }, figure(p, doing(p), { style: sync(6) })))
     if (p) {
       const quiet = "#333", done = w.closed_as === "done", lit = open || done ? "#e5e5e5" : "#6f6f6f", stop = open ? px : done ? x + out - me : x
       const run = open && (awake || mine) && !still.matches
@@ -337,6 +337,40 @@ function stage() {
     if (moved && !still.matches) svg.querySelector(".point")?.animate([{ transform: `translateX(${moved}px)` }, { transform: "none" }], { duration: 900, easing: "cubic-bezier(.6,0,.2,1)" })
   } else svg.replaceChildren(...all)
   if (had) svg.querySelector(`[data-key="${CSS.escape(had)}"]`)?.focus()
+}
+
+/* ---------- the overview: a canopy tells how it stands ---------- */
+const USE = { copied: "stays as it is (copied)", "comes back": "comes back", "used up": "is used up" } // when it is used
+const SO_FAR = { asked: "Asked", promised: "Promised", "not promised": "Not promised", "sent back": "Times sent back", open: "Not answered yet", "at work": "Not finished yet", finished: "Waits for a yes", accepted: "Accepted", ended: "Ended" }
+let allKept = false // the whole list of what was kept
+function headline(p) { // [how it stands, in one sentence]
+  if (!p) return ["Nothing to do", "Nobody has asked me for anything yet."]
+  const w = p.worked_out, it = quoted(p), you = p.to === ME ? "you" : p.to, a = w.answer
+  if (!isOpen(p)) return ["Nothing is open", `The last ask was ${it}. ${{ done: "It is accepted.", failed: "I could not keep it.", "answered with no": "I said no." }[w.closed_as] || "It was ended."}`]
+  if (w.stuck) return ["I am stuck", w.stuck]
+  if (w.standing === "handed over") return ["I am finished", `${it} waits for ${you === "you" ? "your yes" : `the yes of ${you}`}.`]
+  if (asks(p)) return ["I have a question", a.words]
+  if (w.turn === "to") return [w.standing === "agreed" ? "I can't keep what I promised" : a.answer === "part" ? "I can promise a part" : "I can promise it if I get more", a.words]
+  if (!w.awake) return [w.failures ? "I failed and try again" : "I start soon", `${it} is next.`]
+  return w.awake.to === "answer" ? ["I think about it", `${you === "you" ? "You" : you} asked for ${it}.`] : ["I am at work", `On ${it}, promised to ${you}.`]
+}
+function overview(c) {
+  const all = Object.entries(c.promises), open = all.filter(([, p]) => isOpen(p)).sort(([, a], [, b]) => a.worked_out.place - b.worked_out.place), now = open.find(([, p]) => !p.worked_out.waits_for_its_turn) || all.at(-1), did = now && isOpen(now[1]) ? now[1].worked_out.did : {}
+  const kept = all.filter(([, p]) => p.worked_out.closed_as === "done").reverse(), sum = c.worked_out.so_far, things = Object.values(c.resources), made = things.filter(r => r.worked_out.made_by)
+  const part = (title, number, ...kids) => h("section", {}, h("h3", {}, title, h("span", {}, number)), kids), rows = xs => h("dl.rows", {}, xs.map(([t, n]) => h("div", {}, h("dt", {}, t), h("dd", {}, String(n)))))
+  const promise = (id, p, says) => h("li.who", {}, h("button", { type: "button", "data-of": "p" + id, onclick: () => show(["promise", +id]) }, icon(p), h("b", {}, brief(p.will_be_true)), h("small." + tone(p), {}, says)))
+  const spent = p => p.worked_out.used[INTELLIGENCE] ? `, ${phases(p).all.some(a => a.about) ? "about " : ""}${usd(p.worked_out.used[INTELLIGENCE])}` : ""
+  const thing = (n, r, small, number) => h("li", {}, h("button.thing", { type: "button", "data-of": "r" + n, onclick: () => show(r ? ["resource", n] : ["resources"]) }, sign(n, r || made[0]), h("b", {}, n), number && h("span.much", {}, number), h("small", {}, small)))
+  const number = (n, r) => r.how_much == null ? did[n] && (did[n].times > 1 ? `${did[n].times} times in this promise` : "once in this promise")
+    : r.use_counts === "comes back" ? `${amount(n, r.worked_out.free)} of ${amount(n, r.how_much)} free` : `${n === INTELLIGENCE && open.some(([, p]) => p.worked_out.awake) ? "about " : ""}${amount(n, r.worked_out.used)} of ${amount(n, r.how_much)} used`
+  const [head, says] = headline(now?.[1])
+  return [h("div.head", {}, h("h2" + (now ? "." + tone(now[1]) : ""), {}, head), h("p.soft.words", {}, says)),
+    sum.asked > 0 && part("So far", null, rows(Object.entries(SO_FAR).filter(([k]) => sum[k] || ["asked", "promised", "accepted"].includes(k)).map(([k, t]) => [t, sum[k]]))),
+    open.length > 0 && part("Open now", open.length, h("ul", {}, open.map(([id, p]) => { const at = PHASES[phases(p).now], is = standing(p); return promise(id, p, at + (is === at ? "" : `: ${is[0].toLowerCase()}${is.slice(1)}`) + spent(p)) }))),
+    kept.length > 0 && part("Kept", sum.accepted, h("ul", {}, (allKept ? kept : kept.slice(0, 3)).map(([id, p]) => promise(id, p, when(p.worked_out.way.findLast(w => w.what === "closed").at) + spent(p)))), allKept && older.promises && h("button.add", { type: "button", onclick: showOlder }, "Show older"),
+      (kept.length > 3 || older.promises) && h("button.link", { type: "button", onclick: () => { allKept = !allKept; panel() } }, allKept ? "Show fewer" : older.promises ? "Show more" : "Show all")),
+    part("What I hold", null, h("ul", {}, things.filter(r => !r.worked_out.made_by).map(r => { const n = handle(r.what_it_is); return thing(n, r, USE[r.use_counts], number(n, r)) }), made.length > 0 && thing("Finished files", null, USE.copied, `${c.worked_out.on_the_shelf} on my shelf`))),
+    part("My constraints", null, rows(c.worked_out.constraints))]
 }
 
 /* ---------- the panel: everything, one click away ---------- */
@@ -360,11 +394,12 @@ function purse(r) { // what is left of the intelligence; the lighter part of the
   return h("div.purse", {}, h("div", {}, sign(INTELLIGENCE), h("span", {}, INTELLIGENCE), h("button", { type: "button", onclick: () => openGive() }, "Give more")), h("p", {}, h("b", {}, usd(r.how_much - l.used)), ` left of ${usd(r.how_much)}`),
     h("div.bar", { "aria-hidden": "true" }, h("i", { style: part(l.free) }), h("i.held", { style: part(l.held) })), h("small", {}, `${usd(l.used)} used` + (l.held > .005 ? `, ${usd(l.held)} held for a promise` : "")))
 }
+const when = at => new Date(at * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })
 const entry = r => h("li" + (["step", "woke", "slept"].includes(r.what) ? ".step" : ""), {}, h("small.dim", {}, `${new Date(r.at * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "medium" })}, ${who(r.by)}`), r.words)
 function panel(fresh) {
   if (!side) return
-  const e = $("#side"), [kind, key] = side, at = e.scrollTop, focus = e.contains(document.activeElement) ? document.activeElement.textContent : null
-  const top = (t, title = true) => [h("button.back", { type: "button", onclick: goBack }, sign("back"), "Back"), title ? h("h2", {}, t) : h("span.off", {}, t)]
+  const e = $("#side"), [kind, key] = side, at = e.scrollTop, held = e.contains(document.activeElement) && document.activeElement, focus = held && held.textContent
+  const top = t => [h("button.back", { type: "button", onclick: goBack }, sign("back"), "Back"), h("h2.off", {}, t)]
   const facts = rows => h("dl", {}, rows.filter(r => r && r[1] != null && r[1] !== "" && r[1].length !== 0).map(([t, d]) => h("div", {}, h("dt", {}, t), h("dd", {}, d))))
   const link = (t, to) => h("button.link", { type: "button", onclick: () => show(to) }, t)
   const further = what => older[what] && h("button.add", { type: "button", onclick: showOlder }, "Show older")
@@ -373,7 +408,8 @@ function panel(fresh) {
   if (kind === "record") {
     if (!fresh && e.querySelector("ol")?.dataset.of === name) { const o = e.querySelector("ol"), n = +o.dataset.last; o.prepend(...record.filter(r => r.id > n).reverse().map(entry)); o.dataset.last = last; return }
     kids = [top("Record"), h("ol", { "data-last": last, "data-of": name }, record.toReversed().map(entry)), further("record")]
-  } else if (kind === "promises") kids = [top("Promises"), list(Object.entries(canopy.promises).reverse().map(([i, p]) => h("li.who", {}, h("button", { type: "button", onclick: () => show(["promise", +i]) }, icon(i, p), h("b", {}, brief(p.will_be_true)), h("small." + tone(p), {}, standing(p))))), "Nothing promised yet."), further("promises")]
+  } else if (kind === "overview") kids = [top("Overview"), overview(canopy)]
+  else if (kind === "promises") kids = [top("Promises"), list(Object.entries(canopy.promises).reverse().map(([i, p]) => h("li.who", {}, h("button", { type: "button", onclick: () => show(["promise", +i]) }, icon(p), h("b", {}, brief(p.will_be_true)), h("small." + tone(p), {}, standing(p))))), "Nothing promised yet."), further("promises")]
   else if (kind === "resources") {
     const all = Object.values(canopy.resources), money = canopy.resources[INTELLIGENCE], made = all.filter(r => r.worked_out.made_by).reverse(), can = all.filter(r => r !== money && !r.worked_out.made_by)
     const row = r => { const n = handle(r.what_it_is), says = more(r.what_it_is); return h("li", {}, h("button.thing", { type: "button", onclick: () => show(["resource", n]) }, sign(n, r), h("b", {}, n), r.how_much != null && h("span.much", {}, `${amount(n, r.how_much - r.worked_out.used)} left`), says && h("small", {}, says), r.worked_out.changed && h("small", {}, "Changed since you accepted it")),
@@ -384,21 +420,21 @@ function panel(fresh) {
   else if (kind === "promise" && !canopy.promises[key]) kids = [top("Promise"), h("p.dim", {}, "This one is older than what is shown here."), further("promises")]
   else if (kind === "promise") {
     const p = canopy.promises[key], [head, ...rest] = p.will_be_true.split("\n"), w = p.worked_out, a = w.answer, d = w.handover, asked = record.find(r => r.id === key)?.words.replace(/^Asked[^:]*: /, ""), next = Object.entries(canopy.promises).find(([, q]) => q.worked_out.replaces === key)
-    kids = [top("Promise", false), h("div.who", {}, icon(key, p), h("h2.words", {}, head)), rest.length && h("p.words.soft", {}, rest.join("\n").trim()), h("div.life", {}, life(key, p)), facts([
+    kids = [top("Promise"), h("div.who", {}, icon(p), h("h2.words", {}, head)), rest.length && h("p.words.soft", {}, rest.join("\n").trim()), h("div.life", {}, life(key, p)), facts([
       ["Asked", asked && p.will_be_true.startsWith(asked) ? null : asked], next && ["It was changed to", link(cut(brief(next[1].will_be_true), 160), ["promise", +next[0]])], ["Who to whom", `${p.from} to ${p.to === ME ? "you" : p.to}`],
       a && [asks(p) ? "It asks" : "Answer", a.words], a?.answer === "part" && a.will_be_true !== p.will_be_true && ["Offers", a.will_be_true], a?.needs?.length && !asks(p) && ["Needs", uses(a.needs)],
       d && ["Handed over", d.words], d && ["Made", works(key, d.made)], d && ["Checked", d.checked]]),
       buttons(key, p), h("p.dim", { style: "margin:1.6rem 0 .6rem" }, "What happened"), h("ol", {}, record.filter(r => r.promise === key).reverse().map(entry)), asked == null && further("record")]
   } else {
     const r = canopy.resources[key], l = r?.worked_out, by = l?.made_by && canopy.promises[l.made_by]
-    kids = !r ? [top("Resource", false), h("p", {}, `${key} is not there any more.`)] : [top("Resource", false), h("div.who", {}, sign(key, r), h("h2.words", {}, key)), r === canopy.resources[INTELLIGENCE] && purse(r), facts([
-      ["What it is", more(r.what_it_is)], ["Belongs to", r.owner], ["When it is used, it", { copied: "stays as it is (copied)", "comes back": "comes back", "used up": "is used up" }[r.use_counts]],
+    kids = !r ? [top("Resource"), h("p", {}, `${key} is not there any more.`)] : [top("Resource"), h("div.who", {}, sign(key, r), h("h2.words", {}, key)), r === canopy.resources[INTELLIGENCE] && purse(r), facts([
+      ["What it is", more(r.what_it_is)], ["Belongs to", r.owner], ["When it is used, it", USE[r.use_counts]],
       r.how_much != null && key !== INTELLIGENCE && ["How much", `${amount(key, r.how_much)} given, ${amount(key, l.used)} used, ${amount(key, l.held)} held, ${amount(key, Math.max(0, l.free))} free`],
       l.made_by && ["Made for", link(by ? cut(brief(by.will_be_true), 160) : "an older promise", ["promise", +l.made_by])], l.changed && ["Since you accepted it", l.file ? "It was changed. What you accepted is kept." : "It was taken away. What you accepted is kept."]]),
       h("div.row", {}, l.file && h("a.main", { href: fileURL(key), target: "_blank", rel: "noopener" }, sign("open"), l.changed ? "Open as it is now" : "Open"), l.changed && h("a", { href: keptURL(l.kept, key), target: "_blank", rel: "noopener" }, sign("open"), "Open what you accepted"), r.how_much != null && key !== INTELLIGENCE && h("button", { type: "button", onclick: () => openGive({ resource: r.what_it_is, use_counts: r.use_counts }) }, "Give more"))]
   }
   e.replaceChildren(...kids.flat(Infinity).filter(Boolean)); e.scrollTop = fresh ? 0 : at
-  if (focus && !fresh) ([...e.querySelectorAll("button, a")].find(b => b.textContent === focus) || e).focus({ preventScroll: true })
+  if (focus && !fresh) ([...e.querySelectorAll("button, a")].find(b => held.dataset.of ? b.dataset.of === held.dataset.of : b.textContent === focus) || e).focus({ preventScroll: true })
 }
 
 /* ---------- what the person does ---------- */
