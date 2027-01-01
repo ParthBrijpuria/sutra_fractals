@@ -20,6 +20,7 @@ TOOLS = {"File tool": ["Read", "Glob", "Grep", "Write", "Edit"], "Web tool": ["W
 IN_WORDS = {"Read": "Reads {}", "Write": "Writes {}", "Edit": "Changes {}", "Glob": "Looks which files are there", "Grep": "Searches its files for {}",
             "WebSearch": "Searches the web for {}", "WebFetch": "Reads {}"}
 ONLY_LOOKING = {"Read", "Glob", "Grep"}
+KEPT = "kept"  # a folder in the canopy's folder in which the agent can only look
 
 SYSTEM = """You are the agent of a canopy. A canopy is a boundary that can promise and own. It holds resources, rests a promise on them, and a promise that is kept leaves new resources. You are how the canopy uses its intelligence.
 
@@ -40,7 +41,7 @@ When you are asked to WORK, make the promise true, and make the work as good as 
 - The finished work has to be in files in your folder, in a form that the asker can open directly. An answer in words goes into a file too.
 - What the asker has to know about the work, such as what you made up or what they still have to fill in, goes into words, not onto the work, unless they want it marked there.
 - Then check: read every finished file again after your last change to it, also when you have just written it. Ask two things. Is each part of the promise there? And is it good: what would somebody who is an expert in this kind of work find weak? Mend what is missing and make better what is weak, as long as intelligence is left for this promise. Only then say "hand over". In checked, say what you looked at and what you found, honestly, also what you could not check.
-- In made, name each finished file and what it is. In used, name how much you used of resources that are used up, except intelligence, which is counted for you.
+- In made, name each file that belongs to the finished work and what it is, also one that was there before and that the work needs. When the asker accepts, the program keeps a copy of exactly these files in the folder kept, under the number of the promise. You can read there, but not write; everything outside of it you may change. In used, name how much you used of resources that are used up, except intelligence, which is counted for you.
 - If you notice that the promise can't be kept, stop at once and say part (what can be kept instead), more (what is missing) or no. In words, say what is done already and what is missing.
 
 Write to the asker in the language of the ask, in plain and short sentences. Leave what doesn't apply empty."""
@@ -107,7 +108,7 @@ def command(to, resources, limit):
     tools = [t for name, ts in TOOLS.items() if name in resources for t in ts if to == "work" or t in ONLY_LOOKING]
     return [claude(), "-p", "--model", MODEL, *(["--effort", "high"] if to == "work" else []), "--system-prompt", SYSTEM, "--json-schema", json.dumps(says(to)),
             "--max-budget-usd", f"{limit:.4f}", "--tools", ",".join(tools), "--allowedTools", "WebSearch,WebFetch",
-            "--disallowedTools", "WebFetch(domain:localhost),WebFetch(domain:127.0.0.1)",
+            "--disallowedTools", f"WebFetch(domain:localhost),WebFetch(domain:127.0.0.1),Edit({KEPT}/**),Write({KEPT}/**)",
             # restricted: no commands, file tools only in the working folder; safe mode: no personal instructions, plugins or connectors
             "--restricted", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands", "--no-chrome",
             "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--no-session-persistence",

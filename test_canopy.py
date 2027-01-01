@@ -414,6 +414,37 @@ class Record(Case):
             seen |= {r[3] for r in c.rows("Research")} | {p["worked_out"]["closed_as"] for p in c.look("Research")["promises"].values()}
         self.assertGreater(seen, {"said yes", "handed over", "sent back", "go on", "done", "failed", "let go", "answered with no", "replaced by another promise"})
 
+    def test_an_accepted_version_is_kept(self):
+        def write(text, *names):
+            def reply(folder):
+                for n in names:
+                    (folder / n).parent.mkdir(exist_ok=True)
+                    (folder / n).write_text(text)
+                return {**DONE, "made": [{"file": n, "what_it_is": f"the {text} one"} for n in names]}
+            return reply
+        c = self.open(YES, write("first", "page.html", "img/a.svg"), YES, write("second", "page.html", "new.html"), write("third", "new.html"), YES, write("fourth", "page.html"),
+                      YES, lambda folder: {**DONE, "made": [{"file": f"Kept/{first}/page.html", "what_it_is": "a trick"}]})
+        kept = lambda i, name: c.file(c.look("Research"), f"kept/{i}/{name}")
+        first, _ = self.ask(c)
+        self.assertIsNone(kept(first, "page.html"))  # only what is accepted
+        c.reply("Person", "Research", first, "accept")
+        self.assertEqual(c.look("Research")["promises"][first]["worked_out"]["kept"], ["page.html", "img/a.svg"])
+        second, _ = self.ask(c)
+        made_by = lambda: {n: (r["worked_out"]["made_by"], r["worked_out"]["kept"]) for n, r in c.look("Research")["resources"].items() if r["worked_out"]["made_by"]}
+        self.assertEqual(made_by(), {"img/a.svg": (first, first), "page.html": (second, first), "new.html": (second, None)})
+        c.reply("Person", "Research", second, "send back", "Leave the page as it was.")
+        self.settled(c)
+        self.assertEqual(made_by(), {"img/a.svg": (first, first), "page.html": (first, first), "new.html": (second, None)})
+        self.assertIn("the first one", c.look("Research")["resources"]["page.html"]["what_it_is"])
+        c.reply("Person", "Research", second, "end")
+        self.assertEqual((kept(first, "page.html").read_text(), kept(second, "new.html")), ("first", None))
+        third, _ = self.ask(c)
+        c.reply("Person", "Research", third, "accept")
+        self.assertEqual([kept(i, "page.html").read_text() for i in (first, third)], ["first", "fourth"])
+        self.assertEqual(made_by()["page.html"], (third, third))
+        self.ask(c)
+        self.assertIn("a version that was accepted before", " ".join(r[4].get("note", "") for r in c.rows("Research")))
+
     def test_the_record_for_the_agent_grows_and_is_mended(self):
         c = self.open()
         file = c.files_of(c.look("Research")) / "record.txt"

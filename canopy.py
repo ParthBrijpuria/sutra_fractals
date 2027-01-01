@@ -2,9 +2,11 @@
 
 Only the record is stored, and it is only added to. Everything else is worked out from it.
 """
+import filecmp
 import heapq
 import json
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -23,6 +25,7 @@ AT_THE_START = [
 OLD_NAMES = {"Files": "File tool", "Web": "Web tool"}  # so the first canopies have them in their record
 IN_MEMORY = 1000  # canopies whose state is kept; any other is worked out from its record when it is needed
 RECORD = "record.txt"  # the record in words, for the agent
+KEPT = agent.KEPT  # the folder with the accepted versions, one folder for each promise
 SMALLEST = 0.02  # less intelligence than one step of an agent usually takes; no agent is started on it
 TRIES = 3  # so many failures in a row, then the canopy waits until somebody says "go on"
 
@@ -70,7 +73,7 @@ def work_out(name, rows, canopy=None):
     def own(what_it_is, use_counts, how_much, made_by=None):
         r = resources.setdefault(handle(what_it_is), {
             "owner": name, "what_it_is": what_it_is, "use_counts": use_counts, "how_much": None,
-            "worked_out": {"used": 0, "held": 0, "free": None, "made_by": made_by}})
+            "worked_out": {"used": 0, "held": 0, "free": None, "made_by": made_by, "kept": None}})
         if how_much is not None:
             r["how_much"] = (r["how_much"] or 0) + how_much
 
@@ -94,7 +97,7 @@ def work_out(name, rows, canopy=None):
             old = promises.get(d.get("replaces"))
             promises[id_] = {"from": name, "to": by, "will_be_true": d["will_be_true"], "rests_on": [], "worked_out": {
                 "standing": "asked", "closed_as": None, "turn": "from", "answer": None, "handover": None,
-                "used": {}, "used_since_yes": {}, "failures": 0, "waits_for_its_turn": False, "stuck": None, "replaces": d.get("replaces"),
+                "used": {}, "used_since_yes": {}, "failures": 0, "waits_for_its_turn": False, "stuck": None, "replaces": d.get("replaces"), "kept": [],
                 "place": old["worked_out"]["place"] if old else id_}}
         elif what == "woke":
             canopy["worked_out"].update(awake=d["promise"], awake_since=at, run_used=0)
@@ -123,17 +126,23 @@ def work_out(name, rows, canopy=None):
             now.update(standing="handed over", turn="to", handover=d)
             for u in d["used"]:
                 spend(p, u["resource"], u["how_much"])
-            for key in [k for k, r in resources.items() if r["worked_out"]["made_by"] == d["promise"]]:
+            was = {k: r["worked_out"]["kept"] for k, r in resources.items() if r["worked_out"]["made_by"] == d["promise"] or k in map(handle, d["made"])}
+            for key in was:
                 del resources[key]
             for m in d["made"]:
-                resources.pop(handle(m), None)
                 own(m, "copied", None, d["promise"])
+            for key, kept in was.items():  # what was accepted stays, also when this promise leaves it out again
+                if kept:
+                    own(next(m for m in promises[kept]["worked_out"]["handover"]["made"] if handle(m) == key), "copied", None, kept)
+                    resources[key]["worked_out"]["kept"] = kept
         elif what == "sent back":
             now.update(standing="agreed", turn="from", failures=0)
         elif what == "go on":
             now["failures"] = 0
         elif what == "closed":
-            now.update(standing="closed", turn=None, closed_as=d["as"], waits_for_its_turn=False, stuck=None)
+            now.update(standing="closed", turn=None, closed_as=d["as"], waits_for_its_turn=False, stuck=None, kept=d.get("kept", []))
+            for name_ in now["kept"]:
+                resources[name_]["worked_out"]["kept"] = d["promise"]
 
     for r in resources.values():
         r["worked_out"]["held"] = 0
@@ -394,8 +403,8 @@ class Canopies:
                     raise Refused("The canopy has offered nothing to say yes to.")
                 self.add(canopy, by, "said yes", promise=promise)
             elif says == "accept":
-                self.of_asker(c, by, promise, "handed over")
-                self.add(canopy, by, "closed", promise=promise, **{"as": "done"})
+                p = self.of_asker(c, by, promise, "handed over")
+                self.add(canopy, by, "closed", promise=promise, kept=self.keep(c, promise, p), **{"as": "done"})
             elif says == "send back":
                 self.of_asker(c, by, promise, "handed over")
                 self.add(canopy, by, "sent back", promise=promise, words=words(reason))
@@ -411,6 +420,18 @@ class Canopies:
             else:
                 raise Refused(f"The door doesn't know '{says}'.")
         self.wake(canopy)
+
+    def keep(self, canopy, promise, p):
+        """Copies what is accepted to a place where no later work can change it. Gives the names of the files."""
+        kept = []
+        for name in map(handle, p["worked_out"]["handover"]["made"]):
+            path = self.file(canopy, name)
+            if path:  # it may have been taken out of the folder by hand
+                copy = self.files_of(canopy) / KEPT / str(promise) / name
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, copy)
+                kept.append(name)
+        return kept
 
     # ---------- the canopy's own side ----------
 
@@ -558,6 +579,8 @@ class Canopies:
                 raise Refused(f"There is no file {m['file']} in the folder.")
             name = path.relative_to(self.files_of(canopy).resolve()).as_posix()
             has = canopy["resources"].get(name)
+            if name.lower().startswith(KEPT + "/"):
+                raise Refused(f"{name} is a version that was accepted before; the finished work has to be outside of {KEPT}.")
             if name.lower() == RECORD or has and not has["worked_out"]["made_by"]:
                 raise Refused(f"{name} is the name of another resource; the file needs another one.")
             made.append(f"{name}: {words(m['what_it_is'], 500)}")

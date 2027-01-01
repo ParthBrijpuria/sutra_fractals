@@ -13,6 +13,7 @@ The whole model is three things:
 Only the **record** of each canopy is stored, and it is only added to. Everything else is worked out from it.
 What was worked out is kept in memory and goes on from there with each new entry, so a canopy stays fast however long it lives; after a start of the program it is worked out again.
 The agent finds a copy of its canopy's record in `record.txt` in its folder, brought up to date before every run.
+When a handover is accepted, its files are copied to `kept/<promise>/` in that folder. The agent can read there but not write, so no later work can harm an accepted version.
 
 ## Start
 
@@ -55,8 +56,9 @@ Every request carries the header `X-Door: 1`. A refusal has a status of 400 or m
   - `turn`: `from` (the canopy), `to` (the asker) or null. `waits_for_its_turn`: an earlier promise is still open. `stuck`: why nothing more is started, or null
   - `answer`: `{answer: yes | part | more | no, words, will_be_true, rests_on, needs}`. `handover`: `{words, checked, made, used}`
   - `failures`: how often in a row the agent failed; after three the promise is `stuck` until somebody says `go on`
+  - `kept`: the files of the accepted version; each opens under `/files/N/kept/<promise>/<file>`
   - `used`: `{resource: amount}`, answering included. `holds`: `{resource: amount}`, what it still has of what it rests on
-- **resource**: `owner`, `what_it_is` (`"Name: more about it"`), `use_counts`, `how_much`, and in `worked_out`: `used`, `held` (open promises rest on it), `free`, `made_by` (the promise that made it), `file` (true if it can be opened under `/files`)
+- **resource**: `owner`, `what_it_is` (`"Name: more about it"`), `use_counts`, `how_much`, and in `worked_out`: `used`, `held` (open promises rest on it), `free`, `made_by` (the promise that made it), `kept` (the promise with the version accepted last, or null), `file` (true if it can be opened under `/files`)
 - **record entry**: `id`, `at` (seconds), `by`, `what`, `promise`, `words`. What happens now is in the newest entry with `what: "step"`
 
 What the asker can do, by where the promise stands (`end` always works while it is open):
