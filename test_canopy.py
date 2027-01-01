@@ -241,6 +241,17 @@ class Rules(Case):
         self.assertEqual((p["from"], p["to"], p["worked_out"]["standing"]), ("Research", "Prices", "handed over"))
         c.reply("Prices", "Research", i, "accept")
 
+    def test_a_canopy_replies_and_changes_through_the_same_door(self):
+        c = self.open(ASKS)
+        c.start("Person", "Prices", 1)
+        i, _ = self.ask(c, by="Prices")
+        c.reply("Prices", "Research", i, "tell", "Tea & Co")
+        self.assertEqual(self.settled(c)["promises"][i]["worked_out"]["standing"], "handed over")
+        with self.assertRaises(Refused):
+            c.ask("Person", "Research", "Another text.", replaces=i)
+        new = c.ask("Prices", "Research", "Another text.", replaces=i)
+        self.assertEqual(self.settled(c)["promises"][new]["worked_out"]["standing"], "handed over")
+
     def test_a_resource_of_a_new_kind_needs_no_code(self):
         rests = {**YES, "rests_on": [*YES["rests_on"], {"resource": "Picture licences", "how_much": 4}, {"resource": "Meeting room", "how_much": 1}]}
         c = self.open(rests, {**DONE, "used": [{"resource": "Picture licences", "how_much": 3}]})
