@@ -79,7 +79,8 @@ def prompt(canopy, promise, to, limit, shelf, earlier, told):
     lines += [f"The promise, number {promise}, from {p['from']} to {p['to']}:", p["will_be_true"], ""]
     before = canopy["promises"].get(p["worked_out"]["replaces"])
     if before:
-        lines += ["The asker has changed this promise. Only what stands above counts now. Before, it was:", before["will_be_true"][:2000], "",
+        lines += ["The asker has changed this promise. Only what stands above counts now. Before, it was:", before["will_be_true"][:2000]
+                  + (f' … (cut: search record.txt for "promise {p["worked_out"]["replaces"]}:")' if len(before["will_be_true"]) > 2000 else ""), "",
                   "The files are as the last agent left them, perhaps half finished. Keep what fits the promise as it is now and change the rest.", ""]
     if p["rests_on"]:
         lines += ["It rests on: " + ", ".join(x["resource"] + (f" ({round(x['how_much'], 3):g})" if x["how_much"] else "") for x in p["rests_on"]), ""]

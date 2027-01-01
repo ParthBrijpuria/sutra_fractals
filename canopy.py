@@ -48,7 +48,7 @@ def handle(what_it_is):
 
 
 def cut(text, most=LONG):
-    return text if len(text) <= most else text[:most].rstrip() + " … (cut)"
+    return text if len(text) <= most else text[:most].rstrip() + f" … (cut: the rest is in {RECORD})"
 
 
 def words(text, most=20000):

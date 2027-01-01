@@ -794,6 +794,16 @@ class Long(Case):
         c.reply("Person", "Research", i, "send back", "Better. " * 500 + "And this at the end.")
         self.settled(c)
         self.assertIn("And this at the end.", self.agent.prompts[-1])
+        with self.assertRaises(Refused):
+            c.reply("Person", "Research", i, "send back", "x" * 20001)
+
+    def test_what_is_cut_says_where_the_rest_is(self):
+        c = self.open()
+        i, _ = self.ask(c, "Long. " * 500)
+        c.ask("Person", "Research", "Short.", replaces=i)
+        self.settled(c)
+        self.assertIn(f'(cut: search record.txt for "promise {i}:")', self.agent.prompts[-1])
+        self.assertIn("Long. " * 499 + "Long.", (c.files_of(c.look("Research")) / "record.txt").read_text(encoding="utf-8"))
 
     def test_the_300th_promise(self):
         """The program's own part, and opening the canopy, take at most twice as long as at the start."""
