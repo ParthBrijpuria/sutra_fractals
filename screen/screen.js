@@ -69,11 +69,20 @@ async function act(path, body, tell = refused) { // true if the door took it
 function refused(text) { $("#refused").textContent = text || ""; $("#refused").hidden = !text }
 const reply = (promise, says, reason) => act("/reply", { canopy: name, promise, says, reason })
 
+/* A button that is drawn again while it is pressed gets no click: what comes from the door waits until the press is over */
+let press = null, over = null
+const pressed = () => press ??= new Promise(r => over = () => { press = null; r() })
+const released = () => press && setTimeout(over) // the click comes first
+addEventListener("pointerdown", pressed); addEventListener("keydown", e => e.key === " " && pressed())
+for (const t of ["pointerup", "pointercancel", "keyup", "blur"]) addEventListener(t, released)
+addEventListener("pointermove", e => e.buttons || released()) // the button came up where we don't see it
+
 async function look() {
   const asked = name, since = last, far = deep
   if (!asked) return
   try {
     const s = await knock(`/canopy?name=${encodeURIComponent(asked)}&since=${since}&most=${far}`)
+    await press
     $("#lost").hidden = true
     if (!s || asked !== name || far !== deep || s.last <= last) return
     if (!since) $("#side ol")?.removeAttribute("data-of") // all of it is new
@@ -429,6 +438,7 @@ const theList = (has, most) => knock(`/list?for=${ME}&has=${encodeURIComponent(h
 async function lookAtAll() {
   if (!wide) return
   const has = $("#find").value.trim(), got = await theList(has, most)
+  await press
   if (has === $("#find").value.trim()) list(got.canopies, got.more, has)
 }
 $("#find").oninput = () => { most = 50; lookAtAll().catch(() => {}) }
