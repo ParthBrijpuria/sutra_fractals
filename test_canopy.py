@@ -1,13 +1,17 @@
 """python -m unittest    A stand-in takes the place of the agent, so nothing here costs intelligence."""
+import base64
 import json
 import random
 import sqlite3
 import statistics
+import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
 import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import agent
@@ -346,6 +350,32 @@ class Agent(unittest.TestCase):
                                   ("Glob", {"pattern": "*"}, ["File tool"]), ("Grep", {"pattern": "a.md"}, ["File tool"]), ("WebSearch", {"query": "a.md"}, ["Web tool"]), ("WebFetch", {"url": "https://a.md"}, ["Web tool"])):
             self.assertEqual(agent.uses(agent.describe({"name": call, "input": asked}, Path("x"))), used)
         self.assertEqual(agent.uses("Thinks"), [])
+
+
+class Look(unittest.TestCase):
+    """What the agent sees of a page, asked the way Claude Code asks. Needs Chrome or Edge."""
+    def look(self, folder, *calls):
+        asked = [{"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": "look", "arguments": {"file_path": f, "screen": "computer"}}} for i, f in enumerate(calls)]
+        said = subprocess.run([sys.executable, "look.py", folder], input="".join(json.dumps(a) + "\n" for a in asked), capture_output=True, text=True, timeout=60, cwd=Path(__file__).parent).stdout
+        return [json.loads(line)["result"] for line in said.splitlines()]
+
+    def test_a_page_is_seen_whole_and_reaches_nothing_else(self):
+        met = []
+        class Other(BaseHTTPRequestHandler):
+            def do_GET(self):
+                met.append(self.path)
+        other = HTTPServer(("127.0.0.1", 0), Other)
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        self.addCleanup(other.server_close)
+        self.addCleanup(other.shutdown)
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "a b.html").write_text(f'<body style="margin:0"><div style="height:300vh">x</div><img src="http://127.0.0.1:{other.server_port}/x"><script>gone()</script>', encoding="utf-8")
+            page, outside, missing = self.look(folder, "a b.html", "../look.py", "b.html")
+        words, *pictures = page["content"]
+        self.assertEqual(words["text"], "On a computer (1366 x 768) it is 4 screens long. Its scripts stopped with: Uncaught ReferenceError: gone is not defined")
+        self.assertEqual([base64.b64decode(p["data"])[:4] for p in pictures], [b"\x89PNG"] * 2)
+        self.assertTrue(outside["isError"] and missing["isError"])
+        self.assertEqual(met, [])
 
 
 class Record(Case):

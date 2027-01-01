@@ -18,7 +18,7 @@ An agent remembers nothing. It is told its promise, what happened with it last, 
 
 ## Start
 
-You need Windows, Python 3.12 or newer, and [Claude Code](https://claude.com/claude-code), signed in. Nothing else is installed.
+You need Windows, Python 3.12 or newer, and [Claude Code](https://claude.com/claude-code), signed in. With Chrome or Edge, the agent also sees the pages it makes. Nothing else is installed.
 
     python server.py            # then open http://127.0.0.1:8400
     python -m unittest          # the tests; a stand-in takes the place of the agent, so they cost nothing
@@ -31,6 +31,7 @@ You need Windows, Python 3.12 or newer, and [Claude Code](https://claude.com/cla
 |---|---|
 | `canopy.py` | the model, the record, the rules, the door |
 | `agent.py` | one run of the agent: what it reads, what it may do, what it costs |
+| `look.py` | shows the agent a page it made, as it looks on a computer and on a phone |
 | `server.py` | the door over HTTP, for the screen |
 | `screen/` | the screen: `index.html` is shown at `/`, everything else in the folder at `/screen/...` |
 

@@ -16,8 +16,10 @@ MODEL = "claude-sonnet-5-6"
 PRICE = {"input_tokens": 2, "output_tokens": 10, "cache_creation_input_tokens": 4, "cache_read_input_tokens": 0.1}
 WEB_CALL = 0.02
 LONGEST_STEP = 16000  # tokens; bounds by how much one run can go over its limit
-TOOLS = {"File tool": ["Read", "Glob", "Grep", "Write", "Edit"], "Web tool": ["WebSearch", "WebFetch"]}
+LOOK = "mcp__page__look"  # look.py: a page as it looks on a screen
+TOOLS = {"File tool": ["Read", "Glob", "Grep", "Write", "Edit", LOOK], "Web tool": ["WebSearch", "WebFetch"]}
 IN_WORDS = {"Read": "Reads {}", "Write": "Writes {}", "Edit": "Changes {}", "Glob": "Looks which files are there", "Grep": "Searches its files for {}",
+            LOOK: "Looks at {}",
             "WebSearch": "Searches the web for {}", "WebFetch": "Reads {}"}
 ONLY_LOOKING = {"Read", "Glob", "Grep"}
 REPLY = "Reply"  # the need of an answer "more" that is a question to the asker
@@ -43,6 +45,7 @@ When you are asked to WORK, make the promise true, and make the work as good as 
 - The finished work has to be in files in your folder, in a form that the asker can open directly. An answer in words goes into a file too.
 - What the asker has to know about the work, such as what you made up or what they still have to fill in, goes into words, not onto the work, unless they want it marked there.
 - Then check: read every finished file again after your last change to it, also when you have just written it. Ask two things. Is each part of the promise there? And is it good: what would somebody who is an expert in this kind of work find weak? Mend what is missing and what is weak. Before each further round of mending, searching or adding, ask: would whoever uses this work notice the difference? If not, it is finished: say "hand over". The intelligence held for the promise is a limit, not a goal; what is left goes back to the canopy for its next promise, and a small piece of work needs little of it however much is there. In checked, say what you looked at and what you found, honestly, also what you could not check.
+- A page, a game or a drawing you have to see: look at it with the tool look, a page on a computer and on a phone, before you hand over. Judge what you see, not what the code should do: is anything cut off, squashed, empty, hard to read or plain, and would somebody who designs for a living put their name under it? Mend it and look again. Look at the finished state too, after the last change.
 - In made, name each file that belongs to the finished work and what it is, also one that was there before and that the work needs. When the asker accepts, the program keeps a copy of exactly these files in the folder kept, under the number of the promise. You can read there, but not write; everything outside of it you may change. In used, name how much you used of resources that are used up, except intelligence, which is counted for you.
 - If you notice that the promise can't be kept, stop at once and say part (what can be kept instead), more (what is missing) or no. In words, say what is done already and what is missing.
 
@@ -111,10 +114,12 @@ def environment():
 def command(to, resources, limit):
     tools = [t for name, ts in TOOLS.items() if name in resources for t in ts if to == "work" or t in ONLY_LOOKING]
     return [claude(), "-p", "--model", MODEL, *(["--effort", "high"] if to == "work" else []), "--system-prompt", SYSTEM, "--json-schema", json.dumps(says(to)),
-            "--max-budget-usd", f"{limit:.4f}", "--tools", ",".join(tools), "--allowedTools", "WebSearch,WebFetch",
+            "--max-budget-usd", f"{limit:.4f}", "--tools", ",".join(t for t in tools if t != LOOK), "--allowedTools", f"WebSearch,WebFetch,{LOOK}",
+            *(["--mcp-config", json.dumps({"mcpServers": {"page": {"command": sys.executable, "args": [str(Path(__file__).with_name("look.py")), "."]}}})] if LOOK in tools else []),
             "--disallowedTools", f"WebFetch(domain:localhost),WebFetch(domain:127.0.0.1),Edit({KEPT}/**),Write({KEPT}/**)",
-            # restricted: no commands, file tools only in the working folder; safe mode: no personal instructions, plugins or connectors
-            "--restricted", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands", "--no-chrome",
+            # restricted: no commands, no personal instructions or plugins, file tools only in the working folder; strict: no connectors
+            # not --safe-mode: it would drop the tool look without a word
+            "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--no-chrome",
             "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--no-session-persistence",
             "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
 
@@ -184,7 +189,7 @@ def uses(doing):
         about = doing[len(head):]
         if doing.startswith(head) and not (call == "Read" and about.startswith(("http://", "https://"))):
             tool = next(name for name, calls in TOOLS.items() if call in calls)
-            return [tool, about.replace(os.sep, "/")] if call in ("Read", "Write", "Edit") else [tool]
+            return [tool, about.replace(os.sep, "/")] if call in ("Read", "Write", "Edit", LOOK) else [tool]
     return []
 
 
