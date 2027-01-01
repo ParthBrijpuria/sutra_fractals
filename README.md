@@ -50,7 +50,7 @@ Every request carries the header `X-Door: 1`. A refusal has a status of 400 or m
 
 `by` is the side that acts; the person on the screen is `Person`.
 
-`canopy` is `{name, promises: {id: promise}, resources: {name: resource}, worked_out: {folder, so_far, constraints}}`. `constraints`: `[[what, how much]]`.
+`canopy` is `{name, promises: {id: promise}, resources: {name: resource}, worked_out: {folder, so_far, on_the_shelf, constraints}}`. `on_the_shelf` counts all resources that a promise made, also those that are not sent. `constraints`: `[[what, how much]]`.
 `so_far` counts all asks, also those that are not sent: `asked`, `promised` (it said yes at some time), `sent back` (how often), and where each ask stands now, which adds up to `asked`: `open` (not promised yet), `not promised`, `at work`, `finished` (waits for the asker's yes), `accepted`, `ended` (after a promise). A changed promise is the same ask.
 
 - **promise**: `from`, `to`, `will_be_true`, `rests_on: [{resource, how_much}]`, and in `worked_out`:

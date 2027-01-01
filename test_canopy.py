@@ -83,7 +83,7 @@ class Life(Case):
         c.reply("Person", "Research", i, "accept")
         canopy = c.look("Research")
         self.assertEqual(canopy["promises"][i]["worked_out"]["closed_as"], "done")
-        self.assertEqual(canopy["resources"]["result.txt"]["owner"], "Research")
+        self.assertEqual((canopy["resources"]["result.txt"]["owner"], canopy["worked_out"]["on_the_shelf"]), ("Research", 1))
         self.assertAlmostEqual(self.free(c), 5 - 0.3)
 
     def test_anything_else_needs_a_new_yes(self):

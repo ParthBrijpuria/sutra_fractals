@@ -178,6 +178,7 @@ def work_out(name, rows, canopy=None):
         if r["how_much"] is not None:
             r["worked_out"]["free"] = r["how_much"] - r["worked_out"]["used"] - r["worked_out"]["held"]
     canopy["worked_out"]["so_far"] = so_far(promises)
+    canopy["worked_out"]["on_the_shelf"] = sum(r["worked_out"]["made_by"] is not None for r in resources.values())
     waiting = sorted((p["worked_out"]["place"], i) for i, p in promises.items() if p["worked_out"]["standing"] != "closed")
     for n, (_, i) in enumerate(waiting):
         now = promises[i]["worked_out"]
