@@ -37,7 +37,9 @@ def browser():
     places = [Path(os.environ[p]) / b for p in ("ProgramFiles", "ProgramFiles(x86)", "LocalAppData") if p in os.environ
               for b in ("Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe")]
     places.append(Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
-    found = next((str(p) for p in places if p.exists()), None) or next(filter(None, map(shutil.which, ("google-chrome", "chromium", "msedge"))), None)
+    found = next((str(p) for p in places if p.exists()), None)
+    if not found and sys.platform != "win32":  # Windows would look in the canopy's folder first, and run what an agent wrote there
+        found = next(filter(None, map(shutil.which, ("google-chrome", "chromium", "microsoft-edge"))), None)
     if not found:
         raise RuntimeError("There is no Chrome or Edge on this computer, so nothing can be shown.")
     return found
@@ -49,7 +51,7 @@ def serve(folder):
         def do_GET(self):
             at = urlsplit(self.path)
             path = (folder / unquote(at.path).lstrip("/")).resolve()
-            if at.netloc not in ("", self.headers.get("Host")) or at.port not in (None, self.server.server_port):
+            if at.netloc not in ("", f"127.0.0.1:{self.server.server_port}"):
                 return self.send_error(403)
             if at.path == "/" and at.query:
                 return self.answer(unquote(at.query).encode(), "text/html")
@@ -87,6 +89,9 @@ def look(folder, address, file, screen):
             how = [x.format(own=own) for x in how]
             done = subprocess.run([browser(), "--headless", f"--user-data-dir={own}/profile", "--no-first-run", "--hide-scrollbars", "--mute-audio",
                                    f"--proxy-server=http://{address}", "--proxy-bypass-list=<-loopback>", "--enable-logging=stderr",
+                                   "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                                   # WebRTC goes past a proxy; browsers know this switch by one name or the other
+                                   *(f"--{name}=disable_non_proxied_udp" for name in ("webrtc-ip-handling-policy", "force-webrtc-ip-handling-policy")),
                                    "--disable-features=IsolateSandboxedIframes",  # in a process of its own, a page would not get the time it is given
                                    f"--virtual-time-budget={WAIT}", f"--window-size={size[0]},{size[1]}", *how,
                                    f"http://{address}/?{quote(FRAME.format(w=w, h=h, frames=frames))}"],

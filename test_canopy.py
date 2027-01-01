@@ -2,6 +2,7 @@
 import base64
 import json
 import random
+import socket
 import sqlite3
 import statistics
 import subprocess
@@ -13,8 +14,10 @@ import unittest
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 import agent
+import look
 import server
 from canopy import AGENTS, Canopies, Refused, work_out
 
@@ -356,7 +359,7 @@ class Look(unittest.TestCase):
     """What the agent sees of a page, asked the way Claude Code asks. Needs Chrome or Edge."""
     def look(self, folder, *calls):
         asked = [{"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": "look", "arguments": {"file_path": f, "screen": "computer"}}} for i, f in enumerate(calls)]
-        said = subprocess.run([sys.executable, "look.py", folder], input="".join(json.dumps(a) + "\n" for a in asked), capture_output=True, text=True, timeout=60, cwd=Path(__file__).parent).stdout
+        said = subprocess.run([sys.executable, "look.py", folder], input="".join(json.dumps(a) + "\n" for a in asked), capture_output=True, text=True, timeout=120, cwd=Path(__file__).parent).stdout
         return [json.loads(line)["result"] for line in said.splitlines()]
 
     def test_a_page_is_seen_whole_and_reaches_nothing_else(self):
@@ -364,18 +367,33 @@ class Look(unittest.TestCase):
         class Other(BaseHTTPRequestHandler):
             def do_GET(self):
                 met.append(self.path)
+        calls = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        calls.bind(("127.0.0.1", 0))
+        calls.settimeout(1)
+        self.addCleanup(calls.close)
         other = HTTPServer(("127.0.0.1", 0), Other)
         threading.Thread(target=other.serve_forever, daemon=True).start()
         self.addCleanup(other.server_close)
         self.addCleanup(other.shutdown)
         with tempfile.TemporaryDirectory() as folder:
-            Path(folder, "a b.html").write_text(f'<body style="margin:0"><div style="height:300vh">x</div><img src="http://127.0.0.1:{other.server_port}/x"><script>gone()</script>', encoding="utf-8")
+            Path(folder, "a b.html").write_text(f'<body style="margin:0"><div style="height:300vh">x</div><img src="http://127.0.0.1:{other.server_port}/x"><script>'
+                f'let p = new RTCPeerConnection({{iceServers: [{{urls: "stun:127.0.0.1:{calls.getsockname()[1]}"}}]}}); p.createDataChannel("x"); p.createOffer().then(o => p.setLocalDescription(o)); gone()</script>', encoding="utf-8")
             page, outside, missing = self.look(folder, "a b.html", "../look.py", "b.html")
         words, *pictures = page["content"]
         self.assertEqual(words["text"], "On a computer (1366 x 768) it is 4 screens long. Its scripts stopped with: Uncaught ReferenceError: gone is not defined")
         self.assertEqual([base64.b64decode(p["data"])[:4] for p in pictures], [b"\x89PNG"] * 2)
         self.assertTrue(outside["isError"] and missing["isError"])
         self.assertEqual(met, [])
+        with self.assertRaises(TimeoutError):
+            calls.recv(1)
+
+    def test_without_a_browser_the_agent_is_told(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict("os.environ", {"ProgramFiles": folder, "ProgramFiles(x86)": folder, "LocalAppData": folder, "PATH": folder}), \
+                patch("look.Path.exists", lambda path: False):
+            Path(folder, "a.html").write_text("x")
+            said = look.answer(Path(folder).resolve(), "127.0.0.1:1", "tools/call", {"arguments": {"file_path": "a.html", "screen": "phone"}})
+        self.assertTrue(said["isError"])
+        self.assertIn("nothing can be shown", said["content"][0]["text"])
 
 
 class Record(Case):
