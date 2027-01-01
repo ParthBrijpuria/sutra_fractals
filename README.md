@@ -14,6 +14,7 @@ Only the **record** of each canopy is stored, and it is only added to. Everythin
 What was worked out is kept in memory and goes on from there with each new entry, so a canopy stays fast however long it lives; after a start of the program it is worked out again.
 The agent finds a copy of its canopy's record in `record.txt` in its folder, brought up to date before every run.
 When a handover is accepted, its files are copied to `kept/<promise>/` in that folder. The agent can read there but not write, so no later work can harm an accepted version.
+An agent remembers nothing. It is told its promise, what happened with it last, the latest resources and the latest five asks in short; what is older it looks up in the folder and in `record.txt`. So it reads about as much for the 300th promise as for the 10th.
 
 ## Start
 
@@ -43,8 +44,8 @@ Every request carries the header `X-Door: 1`. A refusal has a status of 400 or m
 | `GET /canopy?name=N&since=ID&most=10` | `null` if nothing happened after entry `ID`; else `{canopy, last, record, more}`. `last` is the next `since`; `record` holds only the new entries. Ask about once a second. Everything open is in it, but only the latest `most` closed promises, the latest `most` resources that a promise made and, with `since=0`, the latest 10 × `most` entries; `more: {promises, resources, record}` says what there is more of: ask with a larger `most` |
 | `GET /files/N/path` | a file of the canopy, shown as a stranger's page (it can't use the door). Needs no header |
 | `POST /start` | `{by, name, how_much}` |
-| `POST /ask` | `{by, of, will_be_true, replaces?}` gives `{promise: id}`. With `replaces`, the old promise is closed and this one takes its place: that is how one asks for less |
-| `POST /reply` | `{by, canopy, promise, says, reason?}`; `says` is `yes`, `accept`, `send back` (with a reason), `end` or `go on` |
+| `POST /ask` | `{by, of, will_be_true, replaces?}` gives `{promise: id}`. With `replaces`, the old promise is closed, its agent is stopped and this one takes its place, with the files as they are: that is how one changes a promise, at any time until it is closed. `will_be_true` is then the whole promise as it should be now |
+| `POST /reply` | `{by, canopy, promise, says, reason?}`; `says` is `yes`, `tell` (the reply to the canopy's question, in `reason`), `accept`, `send back` (with a reason), `end` or `go on` |
 | `POST /give` | `{by, canopy, what_it_is, use_counts, how_much?}`; giving `Intelligence` again adds to it |
 
 `by` is the side that acts; the person on the screen is `Person`.
@@ -55,6 +56,7 @@ Every request carries the header `X-Door: 1`. A refusal has a status of 400 or m
   - `standing`: `asked`, `agreed`, `handed over` or `closed`; `closed_as`: `done`, `failed`, `let go`, `answered with no` or `replaced by another promise`
   - `turn`: `from` (the canopy), `to` (the asker) or null. `waits_for_its_turn`: an earlier promise is still open. `stuck`: why nothing more is started, or null
   - `answer`: `{answer: yes | part | more | no, words, will_be_true, rests_on, needs}`. `handover`: `{words, checked, made, used}`
+  - `has_asked`: it has asked its one question; the question and the reply are added to `will_be_true`
   - `failures`: how often in a row the agent failed; after three the promise is `stuck` until somebody says `go on`
   - `kept`: the files of the accepted version; each opens under `/files/N/kept/<promise>/<file>`
   - `used`: `{resource: amount}`, answering included. `holds`: `{resource: amount}`, what it still has of what it rests on
@@ -66,7 +68,8 @@ What the asker can do, by where the promise stands (`end` always works while it 
 | `standing`, `turn` | It means | The asker can |
 |---|---|---|
 | asked, to, answer `part` | it offers something else | `yes`, ask with `replaces`, give |
-| asked, to, answer `more` | yes, if it gets more: `needs` | give, ask with `replaces` |
+| asked, to, answer `more`, `needs` is `Reply` | it has one question; `words` has it, and what it does if the asker leaves it to the canopy | `tell`, ask with `replaces` |
+| asked, to, any other `more` | yes, if it gets more: `needs` | give, ask with `replaces` |
 | agreed, to | it noticed that it can't keep the promise; `answer` says what is done and what is missing | give, ask with `replaces` |
 | any, from, `stuck` | the intelligence is used up, or the agent failed three times | give, `go on`, ask with `replaces` |
 | handed over, to | the finished work is there | `accept`, `send back` |

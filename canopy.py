@@ -27,6 +27,11 @@ IN_MEMORY = 1000  # canopies whose state is kept; any other is worked out from i
 RECORD = "record.txt"  # the record in words, for the agent
 KEPT = agent.KEPT  # the folder with the accepted versions, one folder for each promise
 SMALLEST = 0.02  # less intelligence than one step of an agent usually takes; no agent is started on it
+REPLY = agent.REPLY  # what the canopy needs when it has a question: an answer "more" with this need
+LATEST = 5  # promises that an agent is told about; older ones it looks up
+FILES = 10  # resources made by promises that it is told about, and the same for those that were given and can be copied
+ENTRIES = 8  # of what happened with its own promise
+LONG = 1000  # letters of one of these; what is longer is cut and can be looked up
 TRIES = 3  # so many failures in a row, then the canopy waits until somebody says "go on"
 
 
@@ -37,6 +42,10 @@ class Refused(Exception):
 def handle(what_it_is):
     """A resource is called by the words before its first colon: "Web tool: search the web" is "Web tool"."""
     return what_it_is.split(": ")[0].strip()
+
+
+def cut(text, most=LONG):
+    return text if len(text) <= most else text[:most].rstrip() + " … (cut)"
 
 
 def words(text, most=20000):
@@ -91,13 +100,14 @@ def work_out(name, rows, canopy=None):
                 resources[handle(d["what_it_is"])]["what_it_is"] = d["what_it_is"]
             for q in promises.values():  # there is more now, so a canopy that lacked something answers again
                 n = q["worked_out"]
-                if n["standing"] in ("asked", "agreed") and n["turn"] == "to":
+                if n["standing"] in ("asked", "agreed") and n["turn"] == "to" and not waits_for_a_reply(q):
                     n.update(turn="from", answer=None)
         elif what == "asked":
             old = promises.get(d.get("replaces"))
             promises[id_] = {"from": name, "to": by, "will_be_true": d["will_be_true"], "rests_on": [], "worked_out": {
                 "standing": "asked", "closed_as": None, "turn": "from", "answer": None, "handover": None,
                 "used": {}, "used_since_yes": {}, "failures": 0, "waits_for_its_turn": False, "stuck": None, "replaces": d.get("replaces"), "kept": [],
+                "has_asked": bool(old and old["worked_out"]["has_asked"]),
                 "place": old["worked_out"]["place"] if old else id_}}
         elif what == "woke":
             canopy["worked_out"].update(awake=d["promise"], awake_since=at, run_used=0)
@@ -119,6 +129,10 @@ def work_out(name, rows, canopy=None):
                 p["rests_on"], now["used_since_yes"] = d["rests_on"], {}
             if d["answer"] == "yes":
                 now.update(standing="agreed", turn="from")
+            now["has_asked"] = now["has_asked"] or waits_for_a_reply(p)
+        elif what == "told":  # the question and the reply are part of what was asked from now on
+            p["will_be_true"] += f"\n\nThe canopy asked: {now['answer']['words']}\nThe reply: {d['words']}"
+            now.update(turn="from", answer=None)
         elif what == "said yes":
             p["will_be_true"] = now["answer"]["will_be_true"]
             now.update(standing="agreed", turn="from")
@@ -161,6 +175,11 @@ def work_out(name, rows, canopy=None):
         now["waits_for_its_turn"] = n > 0
         now["stuck"] = None if n or now["turn"] != "from" else why_stuck(canopy, promises[i])
     return canopy
+
+
+def waits_for_a_reply(p):
+    a = p["worked_out"]["answer"]
+    return bool(a) and any(n["resource"] == REPLY for n in a["needs"])
 
 
 def left_of(p, name):
@@ -214,7 +233,7 @@ def tell(what, d):
     if what == "given":
         return "Resource given: " + d["what_it_is"] + (f" ({d['how_much']:g})" if d["how_much"] else "")
     if what == "asked":
-        return "Asked: " + d["will_be_true"]
+        return "Asked" + (f", in place of promise {d['replaces']}" if d.get("replaces") else "") + ": " + d["will_be_true"]
     if what == "woke":
         return f"An agent woke to {d['to']}, with {d['limit']:.2f} of intelligence at most."
     if what == "step":
@@ -222,6 +241,10 @@ def tell(what, d):
     if what == "slept":
         used = f"It used {d['used']:.3f} of intelligence." if d["used"] is not None else "What it used is an estimate."
         return "The agent sleeps. " + used + (f" {d['note']}" if d["note"] else "")
+    if what == "answered" and any(n["resource"] == REPLY for n in d["needs"]):
+        return "A question: " + d["words"]
+    if what == "told":
+        return "The reply: " + d["words"]
     if what == "answered":
         head = {"yes": "Yes.", "part": "Yes to this: " + (d["will_be_true"] or ""), "no": "No.",
                 "more": "Yes, if I get more: " + ", ".join(much(n) for n in d["needs"])}[d["answer"]]
@@ -238,6 +261,25 @@ def tell(what, d):
         return "Go on."
     if what == "closed":
         return f"Closed: {d['as']}."
+
+
+def earlier(canopy, promise):
+    """What was asked before, the latest of it and in short: the memory of a canopy, for its agent."""
+    asks = {}
+    for i, p in canopy["promises"].items():
+        asks[p["worked_out"]["place"]] = i  # a promise that took the place of another is the same ask
+    place = canopy["promises"][promise]["worked_out"]["place"]
+    before = [(n, i) for n, (at, i) in enumerate(sorted(asks.items()), 1) if at < place]
+    if not before:
+        return []
+    lines = [f"Before this one, the canopy was asked {len(before)} times." + (f" The latest {LATEST}:" if len(before) > LATEST else "")]
+    for n, i in before[-LATEST:]:
+        p = canopy["promises"][i]
+        now = p["worked_out"]
+        end = now["handover"] or now["answer"]
+        lines.append(f'- Ask {n} (promise {i}), from {p["to"]}: "{cut(p["will_be_true"], 300)}" It ended: {now["closed_as"]}.'
+                     + (f" Made: {', '.join(map(handle, now['handover']['made'][:10]))}." if now["handover"] else "") + (f' It said: "{cut(end["words"], 200)}"' if end else ""))
+    return lines + [f"What is cut or older is in {RECORD}: search it for a word of the ask, or for \"promise {before[-1][1]}:\"."]
 
 
 # ---------- the store and the door ----------
@@ -394,7 +436,7 @@ class Canopies:
         return p
 
     def reply(self, by, canopy, promise, says, reason=None):
-        """What the asker says about a promise: yes, accept, send back, end, go on."""
+        """What the asker says about a promise: yes, tell (the reply to its question), accept, send back, end, go on."""
         with self.lock:
             c = self.look(canopy)
             if says == "yes":
@@ -402,6 +444,11 @@ class Canopies:
                 if not p["worked_out"]["answer"] or p["worked_out"]["answer"]["answer"] != "part":
                     raise Refused("The canopy has offered nothing to say yes to.")
                 self.add(canopy, by, "said yes", promise=promise)
+            elif says == "tell":
+                p = self.of_asker(c, by, promise, "asked")
+                if not waits_for_a_reply(p):
+                    raise Refused("The canopy has no open question.")
+                self.add(canopy, by, "told", promise=promise, words=words(reason))
             elif says == "accept":
                 p = self.of_asker(c, by, promise, "handed over")
                 self.add(canopy, by, "closed", promise=promise, kept=self.keep(c, promise, p), **{"as": "done"})
@@ -472,7 +519,7 @@ class Canopies:
                         del self.agents[name]
                         return
                     promise, to, limit = due
-                    prompt = agent.prompt(canopy, promise, to, limit, self.told(name, canopy, promise))
+                    prompt = agent.prompt(canopy, promise, to, limit, self.shelf(canopy, promise), earlier(canopy, promise), self.told(name, canopy, promise))
                     tools, folder = list(canopy["resources"]), self.files_of(canopy)
                     self.agents[name] = None
                     self.add(name, name, "woke", promise=promise, to=to, limit=limit)
@@ -500,17 +547,47 @@ class Canopies:
             last = 0
         new = self.rows(name, last)
         with file.open("a" if last else "w", encoding="utf-8") as f:
-            f.writelines(f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(at))} {by}: {tell(what, d)}\n" for _, at, by, what, d in new)
+            for id_, at, by, what, d in new:  # one line for each entry, so that a search finds all of it
+                of = id_ if what == "asked" else d.get("promise")
+                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(at))} {by}{f', promise {of}' if of else ''}: {' / '.join(tell(what, d).splitlines())}\n")
         self.told_up_to[name] = new[-1][0], looks()
 
     def told(self, name, canopy, promise):
-        """What happened with a promise and those it replaced, for the agent."""
-        chain = set()
-        while promise:
-            chain.add(promise)
-            promise = canopy["promises"][promise]["worked_out"]["replaces"]
-        return [f"{by}: {tell(what, d)}" for i, _, by, what, d in self.rows(name, min(chain) - 1)
-                if (i in chain or d.get("promise") in chain) and what not in ("woke", "step")]
+        """What happened with a promise and those it replaced, the latest of it, for the agent."""
+        chain, p = [promise], canopy["promises"][promise]
+        while canopy["promises"][chain[-1]]["worked_out"]["replaces"]:
+            chain.append(canopy["promises"][chain[-1]]["worked_out"]["replaces"])
+        found = [(by, what, d) for i, _, by, what, d in self.rows(name, chain[-1] - 1)
+                 if d.get("promise") in chain and what not in ("woke", "step", "closed") and (what != "slept" or d["note"])
+                 or i == promise and not p["will_be_true"].startswith(d["will_be_true"])]  # it stands above already
+        last = next((n for n in reversed(range(len(found))) if found[n][1] == "sent back"), None)
+        lines = [f"{by}: {tell(what, d) if n == last else cut(tell(what, d))}" for n, (by, what, d) in enumerate(found)]
+        if len(lines) > ENTRIES:
+            shown = sorted({*range(len(lines) - ENTRIES, len(lines)), *([last] if last is not None else [])})
+            return [f"({len(lines) - len(shown)} earlier entries are left out here: search {RECORD} for " + " or ".join(f'"promise {i}:"' for i in chain[:3]) + ")"] + [lines[n] for n in shown]
+        return lines
+
+    def shelf(self, canopy, promise):
+        """The resources in words, for the agent: all that are counted, the latest of those that are only copied."""
+        holds, lines, resources = canopy["promises"][promise]["worked_out"]["holds"], [], canopy["resources"]
+        made = [n for n, r in resources.items() if r["worked_out"]["made_by"]]
+        given = [n for n, r in resources.items() if r["how_much"] is None and not r["worked_out"]["made_by"] and n not in map(handle, AT_THE_START)]
+        left_out = {*made[:-FILES], *given[:-FILES]}
+        for name, r in resources.items():
+            if name in left_out:
+                continue
+            counts, now = r["use_counts"], r["worked_out"]
+            if r["how_much"] is not None:
+                counts += f"; {round(now['free'], 3):g} free" + (f", and {round(holds[name], 3):g} more held for this promise" if holds.get(name) else "")
+            line = f"- {cut(r['what_it_is'])} [{counts}]"
+            if now["kept"]:
+                path, kept = self.file(canopy, name), self.file(canopy, f"{KEPT}/{now['kept']}/{name}")
+                if kept and not (path and filecmp.cmp(path, kept)):
+                    line += f" It was changed after it was accepted. The accepted version is {KEPT}/{now['kept']}/{name}"
+            lines.append(line)
+        if left_out:
+            lines.append(f"- {len(left_out)} older ones: " + " and ".join(x for x in (made[:-FILES] and "look which files are in the folder", given[:-FILES] and f'search {RECORD} for "Resource given"') if x))
+        return lines
 
     def step(self, name, promise, doing, used):
         with self.lock:
@@ -568,6 +645,10 @@ class Canopies:
         needs = [{"resource": words(x["resource"], 500), "how_much": amount(x["how_much"]) if x.get("how_much") else None} for x in reply["needs"]] if kind == "more" else []
         if kind == "more" and not needs:
             raise Refused("It has to say what it needs.")
+        if REPLY in [n["resource"] for n in needs]:
+            if to == "work" or p["worked_out"]["standing"] != "asked" or p["worked_out"]["has_asked"]:
+                raise Refused("It can ask one question, and only before its first yes. Now it has to decide itself.")
+            needs = [{"resource": REPLY, "how_much": None}]  # whatever else it needs comes after the reply
         return "answered", {"answer": kind, "words": words(reply["words"]), "rests_on": rests_on, "needs": needs,
                             "will_be_true": words(reply["will_be_true"]) if kind == "part" else None}
 

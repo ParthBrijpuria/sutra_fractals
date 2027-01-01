@@ -14,6 +14,7 @@ import agent
 import server
 from canopy import Canopies, Refused, work_out
 
+ASKS = {"answer": "more", "words": "What is the shop called? If you leave it to me, I leave a gap for it.", "will_be_true": "", "rests_on": [], "needs": [{"resource": "Reply"}]}
 YES = {"answer": "yes", "words": "I can.", "will_be_true": "", "rests_on": [{"resource": "Intelligence", "how_much": 1}], "needs": []}
 DONE = {"answer": "hand over", "words": "Here.", "will_be_true": "", "rests_on": [], "needs": [], "used": [], "checked": "I read it again.",
         "made": [{"file": "result.txt", "what_it_is": "the text"}]}
@@ -127,6 +128,79 @@ class Life(Case):
         self.assertTrue(p["worked_out"]["waits_for_its_turn"])
         c.reply("Person", "Research", first, "accept")
         self.assertEqual(self.settled(c)["promises"][second]["worked_out"]["standing"], "handed over")
+
+
+class Question(Case):
+    def test_one_question_then_it_decides(self):
+        c = self.open(ASKS, ASKS)
+        i, p = self.ask(c, "Make a page for the shop.")
+        now = p["worked_out"]
+        self.assertEqual((now["standing"], now["turn"], now["answer"]["needs"]), ("asked", "to", [{"resource": "Reply", "how_much": None}]))
+        c.give("Person", "Research", "Intelligence", "used up", 1)
+        self.settled(c)
+        self.assertEqual(len(self.agent.prompts), 1)  # nothing but the reply wakes it
+        with self.assertRaises(Refused):
+            c.reply("Another", "Research", i, "tell", "Tea & Co")
+        c.reply("Person", "Research", i, "tell", "Decide yourself")
+        p = self.settled(c)["promises"][i]
+        self.assertEqual(p["will_be_true"], f"Make a page for the shop.\n\nThe canopy asked: {ASKS['words']}\nThe reply: Decide yourself")
+        self.assertEqual((p["worked_out"]["standing"], len(self.agent.prompts)), ("handed over", 4))  # its second question didn't count
+        self.assertIn("The reply: Decide yourself", self.agent.prompts[-1])
+        with self.assertRaises(Refused):
+            c.reply("Person", "Research", i, "tell", "Tea & Co")
+
+    def test_a_changed_promise_gets_no_second_question(self):
+        c = self.open(ASKS, ASKS)
+        i, _ = self.ask(c, "Make a page for the shop.")
+        i = c.ask("Person", "Research", "Make a page for the shop Tea & Co.", replaces=i)
+        self.assertEqual(self.settled(c)["promises"][i]["worked_out"]["standing"], "handed over")
+        self.assertIn("one question was asked already", self.agent.prompts[1])
+
+    def test_no_question_during_the_work(self):
+        c = self.open(YES, {**ASKS, "used": [], "made": [], "checked": ""})
+        self.assertEqual(self.ask(c)[1]["worked_out"]["standing"], "handed over")
+        self.assertEqual(len(self.agent.prompts), 3)
+
+
+class Change(Case):
+    def changed(self, c, old, *also):
+        """The old promise is over, nothing is held for it, and the new one is made true."""
+        new = c.ask("Person", "Research", "A text, and a table.", replaces=old)
+        canopy = self.settled(c)
+        self.assertEqual((canopy["promises"][old]["worked_out"]["closed_as"], canopy["promises"][old]["worked_out"]["holds"]), ("replaced by another promise", {}))
+        self.assertEqual(canopy["promises"][new]["worked_out"]["standing"], "handed over")
+        self.assertIn("The asker has changed this promise. Only what stands above counts now. Before, it was:\nWrite a text.", self.agent.prompts[-1])
+        c.reply("Person", "Research", new, "accept")
+        used = sum(r[4]["used"] or 0 for r in c.rows("Research") if r[3] == "slept")
+        self.assertAlmostEqual(self.free(c), 5 - used - sum(also))
+
+    def test_after_an_offer_and_after_the_handover(self):
+        c = self.open({**YES, "answer": "part", "will_be_true": "Half a text."})
+        i, _ = self.ask(c)
+        self.changed(c, i)
+        i, _ = self.ask(c)
+        self.changed(c, i)
+
+    def test_while_it_answers_and_while_it_works(self):
+        def run(prompt, to, tools, folder, limit, step, started):
+            if to != at or "Before, it was" in prompt:
+                return self.agent(prompt, to, tools, folder, limit, step, started)
+            started(stopped.set)
+            step(["Writes half.txt"], 0.25)
+            (folder / "half.txt").write_text("half")
+            self.assertTrue(stopped.wait(5))
+            return {"reply": None, "used": None, "error": "killed"}
+
+        for at in ("answer", "work"):
+            self.tearDown()
+            self.setUp()
+            stopped, c = threading.Event(), self.open()
+            c.run = run
+            i = c.ask("Person", "Research", "Write a text.")
+            while not (c.files_of(c.look("Research")) / "half.txt").exists():
+                time.sleep(0.005)
+            self.changed(c, i, 0.25)
+            self.assertTrue((c.files_of(c.look("Research")) / "half.txt").exists())
 
 
 class Rules(Case):
@@ -349,7 +423,7 @@ class Record(Case):
         before = len(self.agent.prompts)
         among = measure("Canopy B")
         self.assertEqual(len(self.agent.prompts) - before, 40)  # an answer and the work, for each of the 20 asks
-        self.assertEqual(len(self.agent.prompts[before]), read)
+        self.assertAlmostEqual(len(self.agent.prompts[before]), read, delta=10)  # the number of the promise is longer
         self.assertNotIn("SECRET", "".join(self.agent.prompts))
         self.assertEqual(c.db.execute("select count(distinct canopy) from record where what='woke'").fetchone(), (2,))
         t = time.perf_counter()
@@ -492,6 +566,46 @@ class Door(Case):
 
 
 class Long(Case):
+    def test_the_agent_reads_as_much_for_the_300th_promise(self):
+        def made(n):
+            def reply(folder):
+                (folder / f"page-{n:03}.html").write_text("x")
+                return {**DONE, "words": "Here it is, with all you asked for. " * 9, "made": [{"file": f"page-{n:03}.html", "what_it_is": "a page about the tides"}]}
+            return reply
+        c = self.open(*[r for n in range(300) for r in (YES, made(n))], start=1000)
+        for n in range(300):
+            i, _ = self.ask(c, f"Write page {n} about the tides, with a table of the times and a short text for children.")
+            c.reply("Person", "Research", i, "accept")
+        for a, b in ((18, 598), (19, 599)):  # answering and working
+            early, late = self.agent.prompts[a], self.agent.prompts[b]
+            self.assertLess(len(late), len(early) * 1.5)
+        print(f"\nletters for the agent: {len(self.agent.prompts[19])} for the 10th promise, {len(late)} for the 300th")
+        for words in ("asked 299 times. The latest 5:", "Ask 299 (promise", "289 older ones: look which files are in the folder", "search it for a word of the ask"):
+            self.assertIn(words, late)
+
+    def test_the_agent_reads_as_much_after_20_changes(self):
+        for change in (lambda i, n: c.ask("Person", name, f"Write a text, now with {n} tables.", replaces=i), lambda i, n: c.reply("Person", name, i, "send back", f"Not good yet, {n}. " + "Please look again. " * 9)):
+            c = self.open(start=None)
+            name = f"Canopy {len(self.opened)}"
+            c.start("Person", name, 1000)
+            i = c.ask("Person", name, "Write a text.")
+            self.settled(c, name)
+            sizes = []
+            for n in range(20):
+                i = change(i, n) or i
+                self.settled(c, name)
+                sizes.append(len(self.agent.prompts[-1]))
+            self.assertLess(sizes[-1], sizes[9] * 1.5)
+            self.assertIn("earlier entries are left out here: search record.txt for \"promise", self.agent.prompts[-1])
+            c.db.close()
+
+    def test_old_words_from_the_asker_are_not_cut(self):
+        c = self.open()
+        i, _ = self.ask(c)
+        c.reply("Person", "Research", i, "send back", "Better. " * 500 + "And this at the end.")
+        self.settled(c)
+        self.assertIn("And this at the end.", self.agent.prompts[-1])
+
     def test_the_300th_promise(self):
         """The program's own part, and opening the canopy, take at most twice as long as at the start."""
         c, took, opened = self.open(start=1000), [], []
