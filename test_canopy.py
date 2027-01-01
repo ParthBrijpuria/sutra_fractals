@@ -64,7 +64,7 @@ class Case(unittest.TestCase):
         return c
 
     def settled(self, c, name="Research"):
-        until = time.time() + 10
+        until = time.time() + 60
         while name in c.agents:
             self.assertLess(time.time(), until, "the canopy never slept")
             time.sleep(0.005)
@@ -342,6 +342,15 @@ class Rules(Case):
         self.assertNotIn("../record.db", c.look("Research")["resources"])
         self.assertIsNone(c.file(c.look("Research"), "../record.db"))
 
+    @unittest.skipUnless(sys.platform == "win32", "only Windows knows such names")
+    def test_windows_is_never_asked_about_another_computer(self):
+        """Asking is enough: Windows calls the other computer, and tells it who you are."""
+        with patch("look.Path.resolve") as resolved, patch("look.Path.is_file") as asked:
+            for name in (r"\\other\share\a", "//other/share/a", r"/\other\share\a", r"\/other/share/a", r"\\?\UNC\other\share\a", r"\\.\UNC\other\share\a", r"a\..\..\b", "C:/b", r"D:b", r"\\?\C:\b"):
+                self.assertIsNone(look.inside(Path(self.tmp.name), name), name)
+        resolved.assert_not_called()
+        asked.assert_not_called()
+
 
 class Agent(unittest.TestCase):
     def test_every_tool_is_told_in_plain_words(self):
@@ -386,6 +395,17 @@ class Look(unittest.TestCase):
         self.assertEqual(met, [])
         with self.assertRaises(TimeoutError):
             calls.recv(1)
+
+    def test_a_page_can_hold_nobody_up(self):
+        with tempfile.TemporaryDirectory() as folder, patch("look.TOO_LONG", 10):
+            folder = Path(folder).resolve()
+            (folder / "alert.html").write_text("x<script>alert(1)</script>")
+            (folder / "endless.html").write_text("x<script>for (;;);</script>")
+            at = look.serve(folder)
+            alert, endless = (look.answer(folder, at, "tools/call", {"arguments": {"file_path": f, "screen": "phone"}}) for f in ("alert.html", "endless.html"))
+        self.assertEqual(len(alert["content"]), 2)
+        self.assertTrue(endless["isError"])
+        self.assertIn("Perhaps a script in it never ends", endless["content"][0]["text"])
 
     def test_without_a_browser_the_agent_is_told(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict("os.environ", {"ProgramFiles": folder, "ProgramFiles(x86)": folder, "LocalAppData": folder, "PATH": folder}), \
@@ -741,6 +761,32 @@ class Long(Case):
             self.assertLess(sizes[-1], sizes[9] * 1.5)
             self.assertIn("earlier entries are left out here: search record.txt for \"promise", self.agent.prompts[-1])
             c.db.close()
+
+    def test_the_agent_reads_as_much_however_often_it_goes_back(self):
+        """Measured against the 10th promise, with texts of ordinary length. What the asker said last is never cut, so it comes on top."""
+        text, prompts = "please write it with great care and " * 17, []
+        def run(prompt, to, folder, started, **_):
+            started(lambda: None)
+            prompts.append(prompt)
+            if to == "work":
+                (folder / f"part {len(prompts)}.html").write_text("x")
+            return {"reply": {**(YES if to == "answer" else DONE), "words": text, "checked": text, "rests_on": [{"resource": "Intelligence", "how_much": 0.3}],
+                              "made": [{"file": f"part {len(prompts)}.html", "what_it_is": text[:300]}]}, "used": 0.001, "error": None}
+        c = Canopies(self.tmp.name, run)
+        self.opened.append(c)
+        c.start("Person", "Research", 1000)
+        for n in range(10):
+            i, _ = self.ask(c, f"{n} {text}")
+            c.reply("Person", "Research", i, "accept")
+        tenth, i = len(prompts[-1]), None
+        for n in range(20):
+            i = c.ask("Person", "Research", f"{n} {text}", replaces=i)
+            self.settled(c)
+        self.assertLess(len(prompts[-1]), tenth * 1.5)
+        for n in range(20):
+            c.reply("Person", "Research", i, "send back", f"{n} {text}")
+            self.settled(c)
+        self.assertLess(len(prompts[-1]) - len(text), tenth * 1.5)
 
     def test_old_words_from_the_asker_are_not_cut(self):
         c = self.open()

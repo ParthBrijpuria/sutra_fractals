@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import agent
 from canopy import SMALLEST, TRIES, Canopies, Refused, tell
+from look import inside
 
 HERE = Path(__file__).resolve().parent
 KINDS = mimetypes.MimeTypes()  # the built-in list, not what this computer has registered
@@ -93,8 +94,8 @@ class Door(BaseHTTPRequestHandler):
         self.send(200, data.encode(), "application/json")
 
     def send_screen(self, file):
-        path = (HERE / "screen" / file).resolve()
-        if not path.is_relative_to(HERE / "screen") or not path.is_file():
+        path = inside(HERE / "screen", file)
+        if not path:
             return self.send_json(404, {"refused": "There is no such file."})
         kind = KINDS.guess_type(path.name)[0] or "application/octet-stream"
         self.send(200, path.read_bytes(), kind + ("; charset=utf-8" if kind.startswith("text/") else ""))

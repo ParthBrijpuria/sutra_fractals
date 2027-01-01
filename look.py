@@ -19,6 +19,7 @@ from urllib.parse import quote, unquote, urlsplit
 SCREENS = {"computer": (1366, 768, 1, 2), "phone": (390, 844, 3, 1)}  # width and height; screens beside and below each other in one picture
 PICTURES = 3  # at most, for one look
 WAIT = 2500  # milliseconds that a page gets to draw itself
+TOO_LONG = 40  # seconds for one picture
 TOOL = {
     "name": "look",
     "description": "Shows you a page (HTML), an SVG or a picture from your folder as it looks on a screen, from top to bottom, one screen after the other. "
@@ -31,6 +32,18 @@ IN_PAGE = b"""<script>addEventListener("load", () => setTimeout(() => {
   parent.postMessage(document.documentElement.scrollHeight, "*"); scrollTo({top: +location.hash.slice(1), behavior: "instant"}) }, 300))</script>"""
 FRAME = """<!doctype html><title>1</title><style>body{{margin:0;display:flex;flex-wrap:wrap;background:#888}}iframe{{border:0;background:#fff;width:{w}px;height:{h}px}}</style>
 <script>onmessage = e => document.title = e.data</script>{frames}"""
+
+
+def inside(folder, name):
+    """The path of a file in the folder, or None. The name is judged as text first: Windows calls another computer as soon as it is asked about \\\\server\\share."""
+    try:
+        path = Path(os.path.abspath(folder / name))
+        if path.is_relative_to(os.path.abspath(folder)):
+            path = path.resolve()
+            return path if path.is_relative_to(folder.resolve()) and path.is_file() else None
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def browser():
@@ -50,15 +63,15 @@ def serve(folder):
     class Folder(BaseHTTPRequestHandler):
         def do_GET(self):
             at = urlsplit(self.path)
-            path = (folder / unquote(at.path).lstrip("/")).resolve()
             if at.netloc not in ("", f"127.0.0.1:{self.server.server_port}"):
                 return self.send_error(403)
             if at.path == "/" and at.query:
                 return self.answer(unquote(at.query).encode(), "text/html")
-            if not path.is_relative_to(folder) or not path.is_file():
+            path = inside(folder, unquote(at.path).lstrip("/"))
+            if not path:
                 return self.send_error(404)
             kind, body = mimetypes.guess_type(path.name)[0] or "text/plain", path.read_bytes()
-            self.answer(body + IN_PAGE if kind == "text/html" else body, kind, "sandbox allow-scripts allow-popups allow-forms allow-modals")
+            self.answer(body + IN_PAGE if kind == "text/html" else body, kind, "sandbox allow-scripts allow-popups allow-forms")  # no modals: nobody is there to close an alert
 
         def answer(self, body, kind, policy=""):
             self.send_response(200)
@@ -77,8 +90,8 @@ def serve(folder):
 
 def look(folder, address, file, screen):
     """(pictures as PNG, how many screens the page is long, what its scripts complained about)"""
-    path = (folder / file).resolve()
-    if not path.is_relative_to(folder) or not path.is_file():
+    path = inside(folder, file)
+    if not path:
         raise ValueError(f"There is no file {file} in your folder.")
     w, h, beside, below = SCREENS[screen]
     page = f"http://{address}/{quote(path.relative_to(folder).as_posix())}"
@@ -95,7 +108,7 @@ def look(folder, address, file, screen):
                                    "--disable-features=IsolateSandboxedIframes",  # in a process of its own, a page would not get the time it is given
                                    f"--virtual-time-budget={WAIT}", f"--window-size={size[0]},{size[1]}", *how,
                                    f"http://{address}/?{quote(FRAME.format(w=w, h=h, frames=frames))}"],
-                                  capture_output=True, timeout=40, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                  capture_output=True, timeout=TOO_LONG, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             picture = Path(own, "look.png")
             return done.stdout.decode(errors="replace"), done.stderr.decode(errors="replace"), picture.read_bytes() if picture.exists() else None
 
@@ -123,7 +136,9 @@ def answer(folder, address, method, params):
     try:
         about = params["arguments"]
         pictures, screens, wrong = look(folder, address, about["file_path"], about["screen"])
-    except (ValueError, KeyError, RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+    except subprocess.TimeoutExpired:
+        return {"isError": True, "content": [{"type": "text", "text": f"The page was not finished after {TOO_LONG} seconds, so there is no picture. Perhaps a script in it never ends."}]}
+    except (ValueError, KeyError, RuntimeError, OSError) as e:
         return {"isError": True, "content": [{"type": "text", "text": str(e)[:500]}]}
     w, h, beside, below = SCREENS[about["screen"]]
     words = f"On a {about['screen']} ({w} x {h}) it is {screens} screen{'s' * (screens > 1)} long."

@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import agent
+from look import inside
 
 INTELLIGENCE = "Intelligence"
 USE_COUNTS = ("used up", "comes back", "copied")
@@ -30,8 +31,9 @@ SMALLEST = 0.02  # less intelligence than one step of an agent usually takes; no
 REPLY = agent.REPLY  # what the canopy needs when it has a question: an answer "more" with this need
 LATEST = 5  # promises that an agent is told about; older ones it looks up
 FILES = 10  # resources made by promises that it is told about, and the same for those that were given and can be copied
-ENTRIES = 8  # of what happened with its own promise
-LONG = 1000  # letters of one of these; what is longer is cut and can be looked up
+ENTRIES = 5  # of what happened with its own promise: two full rounds
+ENTRY = 500  # letters of one of these; what is longer is cut and can be looked up
+LONG = 1000  # letters of what a resource is
 AGENTS = 8  # at the same time, over all canopies: each is a program of its own on this computer; the others wait
 TRIES = 3  # so many failures in a row, then the canopy waits until somebody says "go on"
 
@@ -415,12 +417,7 @@ class Canopies:
 
     def file(self, canopy, name):
         """The path of a file of this canopy, or None. Nothing outside its folder counts."""
-        try:
-            root = self.files_of(canopy).resolve()
-            path = (root / name).resolve()
-            return path if path.is_relative_to(root) and path.is_file() else None
-        except (OSError, ValueError):
-            return None
+        return inside(self.files_of(canopy), name)
 
     def changed_since(self, canopy, name):
         """Whether the file of a resource is another one now than the version that was accepted last."""
@@ -604,7 +601,7 @@ class Canopies:
                  if d.get("promise") in chain and what not in ("woke", "step", "closed") and (what != "slept" or d["note"])
                  or i == promise and not p["will_be_true"].startswith(d["will_be_true"])]  # it stands above already
         last = next((n for n in reversed(range(len(found))) if found[n][1] == "sent back"), None)
-        lines = [f"{by}: {tell(what, d) if n == last else cut(tell(what, d))}" for n, (by, what, d) in enumerate(found)]
+        lines = [f"{by}: {tell(what, d) if n == last else cut(tell(what, d), ENTRY)}" for n, (by, what, d) in enumerate(found)]
         if len(lines) > ENTRIES:
             shown = sorted({*range(len(lines) - ENTRIES, len(lines)), *([last] if last is not None else [])})
             return [f"({len(lines) - len(shown)} earlier entries are left out here: search {RECORD} for " + " or ".join(f'"promise {i}:"' for i in chain[:3]) + ")"] + [lines[n] for n in shown]
