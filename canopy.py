@@ -106,7 +106,7 @@ def work_out(name, rows, canopy=None):
             old = promises.get(d.get("replaces"))
             promises[id_] = {"from": name, "to": by, "will_be_true": d["will_be_true"], "rests_on": [], "worked_out": {
                 "standing": "asked", "closed_as": None, "turn": "from", "answer": None, "handover": None,
-                "used": {}, "used_since_yes": {}, "failures": 0, "waits_for_its_turn": False, "stuck": None, "replaces": d.get("replaces"), "kept": [],
+                "used": {}, "used_since_yes": {}, "failures": 0, "waits_for_its_turn": False, "stuck": None, "replaces": d.get("replaces"), "kept": [], "number": len(promises) + 1,
                 "has_asked": bool(old and old["worked_out"]["has_asked"]),
                 "place": old["worked_out"]["place"] if old else id_}}
         elif what == "woke":
@@ -385,6 +385,12 @@ class Canopies:
         except (OSError, ValueError):
             return None
 
+    def changed_since(self, canopy, name):
+        """Whether the file of a resource is another one now than the version that was accepted last."""
+        promise = canopy["resources"][name]["worked_out"]["kept"]
+        kept, path = promise and self.file(canopy, f"{KEPT}/{promise}/{name}"), self.file(canopy, name)
+        return bool(kept) and not (path and filecmp.cmp(path, kept))
+
     def start(self, by, name, how_much):
         by, name = words(by, 60), words(name, 60)
         amount(how_much)
@@ -580,10 +586,8 @@ class Canopies:
             if r["how_much"] is not None:
                 counts += f"; {round(now['free'], 3):g} free" + (f", and {round(holds[name], 3):g} more held for this promise" if holds.get(name) else "")
             line = f"- {cut(r['what_it_is'])} [{counts}]"
-            if now["kept"]:
-                path, kept = self.file(canopy, name), self.file(canopy, f"{KEPT}/{now['kept']}/{name}")
-                if kept and not (path and filecmp.cmp(path, kept)):
-                    line += f" It was changed after it was accepted. The accepted version is {KEPT}/{now['kept']}/{name}"
+            if self.changed_since(canopy, name):
+                line += f" It was changed after it was accepted. The accepted version is {KEPT}/{now['kept']}/{name}"
             lines.append(line)
         if left_out:
             lines.append(f"- {len(left_out)} older ones: " + " and ".join(x for x in (made[:-FILES] and "look which files are in the folder", given[:-FILES] and f'search {RECORD} for "Resource given"') if x))

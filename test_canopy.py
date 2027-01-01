@@ -568,12 +568,22 @@ class Door(Case):
                 c.reply("Person", "Research", i, "accept")
         got = self.get(c, "/canopy?name=Research&most=2")
         self.assertEqual([p["will_be_true"] for p in got["canopy"]["promises"].values()], ["Ask 3.", "Ask 4.", "Ask 5."])  # what is open is always there
+        self.assertEqual([p["worked_out"]["number"] for p in got["canopy"]["promises"].values()], [4, 5, 6])
         self.assertEqual(got["more"], {"promises": True, "resources": False, "record": True})
         self.assertEqual((len(got["record"]), got["record"][-1]["id"]), (20, got["last"]))
         self.assertIsNone(self.get(c, f"/canopy?name=Research&since={got['last']}"))
+        self.assertFalse(got["canopy"]["resources"]["result.txt"]["worked_out"]["changed"])
+        (c.files_of(c.look("Research")) / "result.txt").write_text("another")
+        for n in range(4):
+            i = c.ask("Person", "Research", f"Ask 5, changed {n}.", replaces=i)
+            self.settled(c)
+        got = self.get(c, "/canopy?name=Research&most=2")
+        self.assertEqual([p["worked_out"]["number"] for p in got["canopy"]["promises"].values()], [4, 5, 8, 9, 10])
+        c.files_of(c.look("Research")).joinpath("result.txt").unlink()
+        self.assertTrue(self.get(c, "/canopy?name=Research")["canopy"]["resources"]["result.txt"]["worked_out"]["changed"])
         everything = self.get(c, "/canopy?name=Research&most=100")
         self.assertEqual((len(everything["canopy"]["promises"]), len(everything["record"]), everything["more"]),
-                         (6, len(c.rows("Research")), {"promises": False, "resources": False, "record": False}))
+                         (10, len(c.rows("Research")), {"promises": False, "resources": False, "record": False}))
 
 
 class Long(Case):

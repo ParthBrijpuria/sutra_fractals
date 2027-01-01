@@ -41,7 +41,7 @@ Every request carries the header `X-Door: 1`. A refusal has a status of 400 or m
 | Request | What |
 |---|---|
 | `GET /list?for=Person&has=tide&most=50` | `{canopies: [{name, state}], more}`: the canopies whose name contains `has` (empty: all). `state` is `waits` (for the side named in `for`: its turn, or the promise is stuck), `works` (an agent is awake) or `sleeps`; in this order, in each the one in which something happened last first. `more`: there are more than `most` |
-| `GET /canopy?name=N&since=ID&most=10` | `null` if nothing happened after entry `ID`; else `{canopy, last, record, more}`. `last` is the next `since`; `record` holds only the new entries. Ask about once a second. Everything open is in it, but only the latest `most` closed promises, the latest `most` resources that a promise made and, with `since=0`, the latest 10 × `most` entries; `more: {promises, resources, record}` says what there is more of: ask with a larger `most` |
+| `GET /canopy?name=N&since=ID&most=10` | `null` if nothing happened after entry `ID`; else `{canopy, last, record, more}`. `last` is the next `since`; `record` holds only the new entries. Ask about once a second. Everything open is in it, but only the latest `most` closed promises (those that were replaced are counted apart), the latest `most` resources that a promise made and, with `since=0`, the latest 10 × `most` entries; `more: {promises, resources, record}` says what there is more of: ask with a larger `most` |
 | `GET /files/N/path` | a file of the canopy, shown as a stranger's page (it can't use the door). Needs no header |
 | `POST /start` | `{by, name, how_much}` |
 | `POST /ask` | `{by, of, will_be_true, replaces?}` gives `{promise: id}`. With `replaces`, the old promise is closed, its agent is stopped and this one takes its place, with the files as they are: that is how one changes a promise, at any time until it is closed. `will_be_true` is then the whole promise as it should be now |
@@ -58,9 +58,10 @@ Every request carries the header `X-Door: 1`. A refusal has a status of 400 or m
   - `answer`: `{answer: yes | part | more | no, words, will_be_true, rests_on, needs}`. `handover`: `{words, checked, made, used}`
   - `has_asked`: it has asked its one question; the question and the reply are added to `will_be_true`
   - `failures`: how often in a row the agent failed; after three the promise is `stuck` until somebody says `go on`
+  - `number`: the how-manieth promise of its canopy it is, replaced ones included
   - `kept`: the files of the accepted version; each opens under `/files/N/kept/<promise>/<file>`
   - `used`: `{resource: amount}`, answering included. `holds`: `{resource: amount}`, what it still has of what it rests on
-- **resource**: `owner`, `what_it_is` (`"Name: more about it"`), `use_counts`, `how_much`, and in `worked_out`: `used`, `held` (open promises rest on it), `free`, `made_by` (the promise that made it), `kept` (the promise with the version accepted last, or null), `file` (true if it can be opened under `/files`)
+- **resource**: `owner`, `what_it_is` (`"Name: more about it"`), `use_counts`, `how_much`, and in `worked_out`: `used`, `held` (open promises rest on it), `free`, `made_by` (the promise that made it), `kept` (the promise with the version accepted last, or null), `file` (true if it can be opened under `/files`), `changed` (true if the file is another one now than that accepted version)
 - **record entry**: `id`, `at` (seconds), `by`, `what`, `promise`, `words`. What happens now is in the newest entry with `what: "step"`
 
 What the asker can do, by where the promise stands (`end` always works while it is open):

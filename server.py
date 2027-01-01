@@ -75,14 +75,15 @@ class Door(BaseHTTPRequestHandler):
             canopy, last = self.canopies.look(name), self.canopies.known[name][0]
             if last <= since:
                 return self.send_json(200, None)
-            over = [i for i, p in canopy["promises"].items() if p["worked_out"]["standing"] == "closed"][:-most]
+            closed = [(i, p["worked_out"]["closed_as"] == "replaced by another promise") for i, p in canopy["promises"].items() if p["worked_out"]["standing"] == "closed"]
+            over = [i for i, replaced in closed if not replaced][:-most] + [i for i, replaced in closed if replaced][:-most]
             made = [n for n, r in canopy["resources"].items() if r["worked_out"]["made_by"]][:-most]
             rows = self.canopies.rows(name, since, -1 if since else most * 10 + 1)
             more = {"promises": bool(over), "resources": bool(made), "record": not since and len(rows) > most * 10}
             left_out = {*over}, {*made}
             data = json.dumps({
                 "canopy": {**canopy, "promises": {i: p for i, p in canopy["promises"].items() if i not in left_out[0]},
-                           "resources": {n: {**r, "worked_out": {**r["worked_out"], "file": bool(self.canopies.file(canopy, n))}}
+                           "resources": {n: {**r, "worked_out": {**r["worked_out"], "file": bool(self.canopies.file(canopy, n)), "changed": self.canopies.changed_since(canopy, n)}}
                                          for n, r in canopy["resources"].items() if n not in left_out[1]},
                            "worked_out": {**canopy["worked_out"], "folder": str(self.canopies.files_of(canopy))}},
                 "last": last, "more": more, "record": [
