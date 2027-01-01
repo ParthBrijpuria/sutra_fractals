@@ -32,6 +32,7 @@ LATEST = 5  # promises that an agent is told about; older ones it looks up
 FILES = 10  # resources made by promises that it is told about, and the same for those that were given and can be copied
 ENTRIES = 8  # of what happened with its own promise
 LONG = 1000  # letters of one of these; what is longer is cut and can be looked up
+AGENTS = 8  # at the same time, over all canopies: each is a program of its own on this computer; the others wait
 TRIES = 3  # so many failures in a row, then the canopy waits until somebody says "go on"
 
 
@@ -68,7 +69,7 @@ def amount(value):
 def work_out(name, rows, canopy=None):
     """The canopy as its record leaves it. The parts of the model are plain keys; the rest is under worked_out.
     With a canopy worked out before, only what happened since then is needed: the same canopy is brought up to date."""
-    canopy = canopy or {"name": name, "promises": {}, "resources": {}, "worked_out": {"awake": None, "awake_since": None, "folder": None, "run_used": 0}}
+    canopy = canopy or {"name": name, "promises": {}, "resources": {}, "worked_out": {"folder": None}}
     promises, resources = canopy["promises"], canopy["resources"]
 
     def spend(p, name_, much):
@@ -86,6 +87,7 @@ def work_out(name, rows, canopy=None):
         if how_much is not None:
             r["how_much"] = (r["how_much"] or 0) + how_much
 
+    run = None  # of the agent that just fell asleep
     for id_, at, by, what, d in rows:
         p = promises.get(d.get("promise"))
         now = p and p["worked_out"]
@@ -106,22 +108,22 @@ def work_out(name, rows, canopy=None):
             old = promises.get(d.get("replaces"))
             promises[id_] = {"from": name, "to": by, "will_be_true": d["will_be_true"], "rests_on": [], "worked_out": {
                 "standing": "asked", "closed_as": None, "turn": "from", "answer": None, "handover": None,
-                "used": {}, "used_since_yes": {}, "failures": 0, "waits_for_its_turn": False, "stuck": None, "way": [], "did": {}, "replaces": d.get("replaces"), "kept": [], "number": len(promises) + 1,
+                "used": {}, "used_since_yes": {}, "failures": 0, "waits_for_its_turn": False, "stuck": None, "awake": None, "way": [], "did": {}, "replaces": d.get("replaces"), "kept": [], "number": len(promises) + 1,
                 "has_asked": bool(old and old["worked_out"]["has_asked"]),
                 "place": old["worked_out"]["place"] if old else id_}}
         elif what == "woke":
-            canopy["worked_out"].update(awake=d["promise"], awake_since=at, run_used=0)
+            now["awake"] = {"since": at, "to": d["to"], "used": 0}
         elif what == "step":
-            canopy["worked_out"]["run_used"] += d["used"]  # an estimate, put right when the agent sleeps
+            now["awake"]["used"] += d["used"]  # an estimate, put right when the agent sleeps
             spend(p, INTELLIGENCE, d["used"])
             for doing in d["doing"]:
                 for name_ in agent.uses(doing):
                     if name_ in resources:
                         now["did"][name_] = {"times": now["did"].get(name_, {"times": 0})["times"] + 1, "last": doing}
         elif what == "slept":
-            canopy["worked_out"]["awake"] = None
+            run, now["awake"] = now["awake"], None
             if d["used"] is not None:
-                spend(p, INTELLIGENCE, d["used"] - canopy["worked_out"]["run_used"])
+                spend(p, INTELLIGENCE, d["used"] - run["used"])
             now["failures"] = now["failures"] + 1 if d["failure"] else 0
         elif what == "answered":
             now["answer"] = d
@@ -162,7 +164,7 @@ def work_out(name, rows, canopy=None):
             for name_ in now["kept"]:
                 resources[name_]["worked_out"]["kept"] = d["promise"]
         if what != "step" and d.get("promise", id_) in promises:
-            promises[d.get("promise", id_)]["worked_out"]["way"].append({"at": at, "what": what, **in_short(what, d, canopy["worked_out"]["run_used"])})
+            promises[d.get("promise", id_)]["worked_out"]["way"].append({"at": at, "what": what, **in_short(what, d, run)})
 
     for r in resources.values():
         r["worked_out"]["held"] = 0
@@ -199,12 +201,12 @@ def so_far(promises):
     return {"asked": len(asks), "promised": len(agreed), "sent back": sent_back, **{e: ends.count(e) for e in ("open", "not promised", "at work", "finished", "accepted", "ended")}}
 
 
-def in_short(what, d, run_used):
+def in_short(what, d, run):
     """What the way of a promise tells about an entry, besides when and what."""
     if what == "woke":
         return {"to": d["to"]}
     if what == "slept":  # without the true cost, what its steps used is an estimate
-        return {"used": run_used if d["used"] is None else d["used"], "estimate": d["used"] is None, "failure": d["failure"]}
+        return {"used": run["used"] if d["used"] is None else d["used"], "estimate": d["used"] is None, "failure": d["failure"]}
     if what == "answered":
         return {"answer": d["answer"], "question": any(n["resource"] == REPLY for n in d["needs"])}
     return {"as": d["as"]} if what == "closed" else {}
@@ -228,7 +230,7 @@ def intelligence_for(canopy, p):
 
 def why_stuck(canopy, p):
     own, free = intelligence_for(canopy, p)
-    if canopy["worked_out"]["awake"]:
+    if p["worked_out"]["awake"]:
         return None
     if own + free < SMALLEST:
         return "The intelligence is used up: too little is left for one more step."
@@ -325,6 +327,7 @@ class Canopies:
         self.folder.mkdir(parents=True, exist_ok=True)
         self.run = run
         self.lock = threading.RLock()
+        self.room = threading.Semaphore(AGENTS)
         self.agents = {}  # canopy that is awake: how to stop its agent, once that is known
         self.db = sqlite3.connect(self.folder / "record.db", check_same_thread=False, isolation_level=None)
         # one program at a time: a second one on the same folder gets "database is locked"
@@ -522,7 +525,7 @@ class Canopies:
     # ---------- the canopy's own side ----------
 
     def stop_agent(self, canopy, promise):
-        if canopy["worked_out"]["awake"] == promise and self.agents.get(canopy["name"]):
+        if canopy["promises"][promise]["worked_out"]["awake"] and self.agents.get(canopy["name"]):
             self.agents[canopy["name"]]()
 
     def wake(self, canopy):
@@ -541,9 +544,8 @@ class Canopies:
         with self.lock:
             found = self.with_an_open_promise()
             for name in found:
-                awake = self.look(name)["worked_out"]["awake"]
-                if awake:
-                    self.add(name, name, "slept", promise=awake, used=None, failure=False, note="The program was stopped while it worked.")
+                for promise in [i for i, p in self.look(name)["promises"].items() if p["worked_out"]["awake"]]:
+                    self.add(name, name, "slept", promise=promise, used=None, failure=False, note="The program was stopped while it worked.")
         for name in found:
             self.wake(name)
 
@@ -551,29 +553,30 @@ class Canopies:
         """An agent wakes as long as it is the canopy's turn, then the canopy sleeps again."""
         try:
             while True:
-                with self.lock:
-                    canopy = self.look(name)
-                    due = what_is_due(canopy)
-                    if not due:
-                        del self.agents[name]
-                        return
-                    promise, to, limit = due
-                    prompt = agent.prompt(canopy, promise, to, limit, self.shelf(canopy, promise), earlier(canopy, promise), self.told(name, canopy, promise))
-                    tools, folder = list(canopy["resources"]), self.files_of(canopy)
-                    self.agents[name] = None
-                    self.add(name, name, "woke", promise=promise, to=to, limit=limit)
-                try:
-                    self.write_record(name, folder / RECORD)
-                    done = self.run(prompt=prompt, to=to, tools=tools, folder=folder, limit=limit,
-                                    step=lambda doing, used: self.step(name, promise, doing, used),
-                                    started=lambda stop: self.started(name, promise, stop))
-                except Exception as e:  # whatever breaks in a run has to show in the record
-                    done = {"reply": None, "used": None, "error": f"{type(e).__name__}: {e}"}
-                with self.lock:
+                with self.room:  # a canopy that sleeps takes none of it, so one that waits for another can't block it
+                    with self.lock:
+                        canopy = self.look(name)
+                        due = what_is_due(canopy)
+                        if not due:
+                            del self.agents[name]
+                            return
+                        promise, to, limit = due
+                        prompt = agent.prompt(canopy, promise, to, limit, self.shelf(canopy, promise), earlier(canopy, promise), self.told(name, canopy, promise))
+                        tools, folder = list(canopy["resources"]), self.files_of(canopy)
+                        self.agents[name] = None
+                        self.add(name, name, "woke", promise=promise, to=to, limit=limit)
                     try:
-                        self.take(name, promise, to, limit, done)
-                    except Exception as e:  # without this entry the canopy would look awake for ever
-                        self.add(name, name, "slept", promise=promise, used=done["used"], failure=True, note=f"What it said broke: {type(e).__name__}: {e}")
+                        self.write_record(name, folder / RECORD)
+                        done = self.run(prompt=prompt, to=to, tools=tools, folder=folder, limit=limit,
+                                        step=lambda doing, used: self.step(name, promise, doing, used),
+                                        started=lambda stop: self.started(name, promise, stop))
+                    except Exception as e:  # whatever breaks in a run has to show in the record
+                        done = {"reply": None, "used": None, "error": f"{type(e).__name__}: {e}"}
+                    with self.lock:
+                        try:
+                            self.take(name, promise, to, limit, done)
+                        except Exception as e:  # without this entry the canopy would look awake for ever
+                            self.add(name, name, "slept", promise=promise, used=done["used"], failure=True, note=f"What it said broke: {type(e).__name__}: {e}")
         except BaseException:
             self.agents.pop(name, None)
             raise
@@ -672,7 +675,7 @@ class Canopies:
                 if r["how_much"] is not None:
                     asks, free = amount(x.get("how_much")), r["worked_out"]["free"] + own.get(name, 0)
                     if name == INTELLIGENCE and to == "answer":  # answering has used some of what the agent saw as free
-                        free -= used - canopy["worked_out"]["run_used"] if used is not None else 0
+                        free -= used - p["worked_out"]["awake"]["used"] if used is not None else 0
                         asks = min(asks, free) if asks <= limit else asks
                     if asks > free + 1e-9:
                         raise Refused(f"It can't rest on {asks:g} of {name}: only {free:.3f} is free.")

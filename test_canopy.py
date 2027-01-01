@@ -12,7 +12,7 @@ from pathlib import Path
 
 import agent
 import server
-from canopy import Canopies, Refused, work_out
+from canopy import AGENTS, Canopies, Refused, work_out
 
 ASKS = {"answer": "more", "words": "What is the shop called? If you leave it to me, I leave a gap for it.", "will_be_true": "", "rests_on": [], "needs": [{"resource": "Reply"}]}
 YES = {"answer": "yes", "words": "I can.", "will_be_true": "", "rests_on": [{"resource": "Intelligence", "how_much": 1}], "needs": []}
@@ -373,7 +373,7 @@ class Record(Case):
     def test_what_the_agent_says_may_be_broken(self):
         c = self.open(YES, {"answer": "hand over", "made": "x"}, {**DONE, "words": "half \ud800"}, [1])
         _, p = self.ask(c)
-        self.assertEqual((p["worked_out"]["standing"], p["worked_out"]["failures"], c.look("Research")["worked_out"]["awake"]), ("agreed", 3, None))
+        self.assertEqual((p["worked_out"]["standing"], p["worked_out"]["failures"], p["worked_out"]["awake"]), ("agreed", 3, None))
 
     def test_the_agent_can_read_the_whole_record_of_its_canopy_only(self):
         c = self.open()
@@ -449,6 +449,32 @@ class Record(Case):
         self.assertEqual(c.list("Person", "", 1), {"canopies": [{"name": "Birds", "state": "waits"}], "more": True})
         c.db.close()
         self.assertEqual(self.open(start=None).list("Person"), now)
+
+    def test_many_get_work_at_the_same_moment(self):
+        """Each gets its own work and pays for itself, and only so many agents run at the same time."""
+        c, lock, now, most = self.open(start=None), threading.Lock(), [], []
+
+        def run(folder, to, **more):
+            with lock:
+                now.append(folder.name)
+                most.append(len(now))
+            time.sleep(0.02)
+            (folder / "own.txt").write_text(folder.name)
+            with lock:
+                now.remove(folder.name)
+            return self.agent(folder=folder, to=to, **more)
+        c.run, names = run, [f"Canopy {n}" for n in range(40)]
+        for name in names:
+            c.start("Person", name, 5)
+        ids = {name: c.ask("Person", name, f"Write for {name}.") for name in names}
+        for name in names:
+            canopy = self.settled(c, name)
+            p = canopy["promises"][ids[name]]
+            self.assertEqual((p["will_be_true"], p["worked_out"]["standing"], p["worked_out"]["awake"]), (f"Write for {name}.", "handed over", None))
+            self.assertAlmostEqual(canopy["resources"]["Intelligence"]["worked_out"]["used"], 0.2)
+            self.assertEqual(c.file(canopy, "own.txt").read_text(), name)
+        self.assertLessEqual(max(most), AGENTS)
+        self.assertGreater(max(most), 1)
 
     def test_one_of_many(self):
         """One ask to one of 10,000 sleeping canopies: only it wakes, its agent reads just as much, the program is as fast."""

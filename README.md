@@ -50,7 +50,7 @@ Every request carries the header `X-Door: 1`. A refusal has a status of 400 or m
 
 `by` is the side that acts; the person on the screen is `Person`.
 
-`canopy` is `{name, promises: {id: promise}, resources: {name: resource}, worked_out: {awake, awake_since, run_used, folder, so_far, constraints}}`; `awake` is the id of the promise an agent works on now, or null; `awake_since` is when an agent woke last, `run_used` what that run has used so far (an estimate). `constraints`: `[[what, how much]]`.
+`canopy` is `{name, promises: {id: promise}, resources: {name: resource}, worked_out: {folder, so_far, constraints}}`. `constraints`: `[[what, how much]]`.
 `so_far` counts all asks, also those that are not sent: `asked`, `promised` (it said yes at some time), `sent back` (how often), and where each ask stands now, which adds up to `asked`: `open` (not promised yet), `not promised`, `at work`, `finished` (waits for the asker's yes), `accepted`, `ended` (after a promise). A changed promise is the same ask.
 
 - **promise**: `from`, `to`, `will_be_true`, `rests_on: [{resource, how_much}]`, and in `worked_out`:
@@ -59,7 +59,8 @@ Every request carries the header `X-Door: 1`. A refusal has a status of 400 or m
   - `answer`: `{answer: yes | part | more | no, words, will_be_true, rests_on, needs}`. `handover`: `{words, checked, made, used}`
   - `has_asked`: it has asked its one question; the question and the reply are added to `will_be_true`
   - `failures`: how often in a row the agent failed; after three the promise is `stuck` until somebody says `go on`
-  - `way`: what happened with it, in order and without the steps: `[{at, what, …}]`; `woke` has `to`, `slept` has `used` (intelligence), `estimate` and `failure`, `answered` has `answer` and `question`, `closed` has `as`. When an agent is stopped by a change or an end, its `slept` comes after `closed`. All `used`, and `run_used` of the canopy while an agent is awake for this promise, add up to `used` of Intelligence
+  - `awake`: null, or `{since, to, used}` while an agent is awake for it: `to` is `answer` or `work`, `used` what this run has used so far (an estimate). With `turn: from` and no agent it starts as soon as there is room: at most 8 agents run at the same time, over all canopies
+  - `way`: what happened with it, in order and without the steps: `[{at, what, …}]`; `woke` has `to`, `slept` has `used` (intelligence), `estimate` and `failure`, `answered` has `answer` and `question`, `closed` has `as`. When an agent is stopped by a change or an end, its `slept` comes after `closed`. All `used`, and `used` of `awake`, add up to `used` of Intelligence
   - `did`: `{resource: {times, last}}`, how often it used a tool or a file that is a resource already, and the last time in words
   - `number`: the how-manieth promise of its canopy it is, replaced ones included
   - `kept`: the files of the accepted version; each opens under `/files/N/kept/<promise>/<file>`
