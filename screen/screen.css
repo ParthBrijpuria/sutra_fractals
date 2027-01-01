@@ -120,5 +120,6 @@ dialog { margin: auto; width: 25rem; padding: 1.6rem; border: 1px solid var(--li
 dialog form { display: grid; gap: 1.1rem } dialog fieldset { display: flex; padding: 3px; border: 1px solid var(--line); border-radius: .7rem } dialog fieldset label { flex: 1; text-align: center; cursor: pointer } dialog fieldset input { position: absolute; opacity: 0 } dialog fieldset span { padding: .4rem; border-radius: .5rem } dialog :checked + span { background: #242424; color: #fff } dialog :focus-visible + span { outline: 2px solid var(--text) }
 #tip { position: fixed; z-index: 4; pointer-events: none; max-width: 20rem; padding: .5rem .8rem; border: 1px solid #2e2e2e; border-radius: .65rem; background: #0c0c0c; font-size: .93rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden }
 @media (max-width: 1500px) { body.side { --list: 0px } body.side #list { display: none } } /* no room for both */
+@media (max-width: 699px) { body.side { --side: 0px } body.side :is(#side, #parts) { width: 100%; border-left: 0 } body.side :is(#stage, #zoom, #which, footer) { visibility: hidden } } /* no room beside the panel: it fills the window */
 @media (max-height: 700px) { #now .words { -webkit-line-clamp: 2 } }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important } }

@@ -66,7 +66,7 @@ async function act(path, body, tell = refused) { // true if the door took it
   catch (e) { if (!(e instanceof No)) throw e; tell(e.message); return false }
   finally { busy = false; look() }
 }
-function refused(text) { $("#refused").textContent = text || ""; $("#refused").hidden = !text }
+function refused(text) { $("#refused").textContent = text || ""; $("#refused").hidden = !text; if (text) uncover() }
 const reply = (promise, says, reason) => act("/reply", { canopy: name, promise, says, reason })
 
 /* A button that is drawn again while it is pressed gets no click: what comes from the door waits until the press is over */
@@ -148,7 +148,7 @@ function actions(id, p) { // [label, what it does, is it the main one]
   }
   out.push(["Change it", () => setMode({ of: id, verb: "Change it", label: `Changes ${quoted(p)}`, hint: "What should be true now?", text: offer || p.will_be_true, fits: isOpen,
     send: t => t === p.will_be_true || act("/ask", { of: name, will_be_true: t, replaces: +id }) })], ["End it", () => reply(+id, "end")])
-  return out.filter(([t]) => !(mode && +mode.of === +id && mode.verb === t)).sort((x, y) => !!y[2] - !!x[2]) // what the field is turned to needs no button
+  return out.filter(([t]) => !(mode && !covers() && +mode.of === +id && mode.verb === t)).sort((x, y) => !!y[2] - !!x[2]) // what the field is turned to needs no button
 }
 const quoted = p => `“${cut(brief(p.will_be_true), 70)}”`
 const toReply = (id, quiet) => setMode({ of: id, verb: "Reply", label: "Your reply to the question", hint: "Your reply", send: t => reply(+id, "tell", t), fits: asks }, quiet)
@@ -280,7 +280,7 @@ function stage() {
   document.body.classList.toggle("low", low > 0); document.body.style.setProperty("--low", low + "px")
   const way = shown && !box.hidden ? 17.5 * rem : 0, beside = innerWidth - $("#list").offsetWidth - way > 46 * rem // else the dock goes below it
   document.body.style.setProperty("--way", beside ? way + "px" : "0px"); box.style.maxHeight = (beside ? innerHeight - 1.3 * rem : $("footer").offsetTop - .8 * rem) - 4.3 * rem - low + "px"
-  const L = $("#list").offsetWidth + way, W = innerWidth - L - (side ? $("#side").offsetWidth : 0), H = innerHeight, x = L + W / 2, top = 4.6 * rem + low, room = H - $("#now").offsetHeight - $("#mode").offsetHeight - 6.7 * rem - top, y = top + room / 2, R = Math.max(90, Math.min(room / 2, H * .37, W * (side ? .25 : .29))), out = Math.min(R * 1.38, W / 2 - 3 * rem), me = 1.45 * rem
+  const L = $("#list").offsetWidth + way, W = innerWidth - L - (side && !covers() ? $("#side").offsetWidth : 0), H = innerHeight, x = L + W / 2, top = 4.6 * rem + low, room = H - $("#now").offsetHeight - $("#mode").offsetHeight - 6.7 * rem - top, y = top + room / 2, R = Math.max(90, Math.min(room / 2, H * .37, W * (side ? .25 : .29))), out = Math.min(R * 1.38, W / 2 - 3 * rem), me = 1.45 * rem
   $("#fold").ariaExpanded = L > way
   document.body.classList.toggle("tight", way > 0 && W < 21 * rem) // no room for both: the life of the promise, until it is folded
   if (mid) { view.x += (x - mid.x) * (1 - view.k); view.y += (y - mid.y) * (1 - view.k) } // the room changed: what is in its middle stays there
@@ -387,6 +387,8 @@ function show(what, back) {
   if (canopy) { draw(); panel(true) }
   if (what) { $("#side").scrollTop = 0; $("#side").focus({ preventScroll: true }) } else if (show.back?.isConnected) { show.back.focus(); show.back = null }
 }
+const covers = () => !!side && innerWidth < 700 // the panel fills the window
+const uncover = () => covers() && show(null) // what comes now is at the bottom, behind it
 const SIGNS = {
   back: "M19 12H5M11 6l-6 6 6 6", open: "M10 5H5v14h14v-5M13 5h6v6M19 5l-9 9", add: "M12 5v14M5 12h14",
   Intelligence: "M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2Z", "File tool": "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z", "Web tool": "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M3.5 12h17M12 3c2.6 2.6 3.7 5.7 3.7 9s-1.1 6.4-3.7 9c-2.6-2.6-3.7-5.7-3.7-9s1.1-6.4 3.7-9", Record: "M6 4h12v16H6ZM9.5 9h5M9.5 12.5h5M9.5 16h2.5",
@@ -446,9 +448,9 @@ let draft = "" // a half-typed ask, while the field is used for something else
 let seen = null // the promise whose question the field was turned to
 function setMode(m, quiet) { // quiet: without taking the focus
   if (m && !mode) draft = field.value
-  const back = mode && !m ? draft : ""
-  mode = m; field.value = m ? m.text || "" : back; aim()
-  if (m && !quiet) { field.focus(); field.setSelectionRange(field.value.length, field.value.length) }
+  const back = mode && !m ? draft : "", same = m && mode && m.of === mode.of && m.verb === mode.verb // what is half typed stays
+  mode = m; if (!same) field.value = m ? m.text || "" : back; aim()
+  if (m && !quiet) { uncover(); field.focus(); field.setSelectionRange(field.value.length, field.value.length) }
 }
 function aim() { // says where the words go, before they are sent
   const p = canopy && current()[1], open = !!p && isOpen(p), line = $("#mode"), [says, away] = line.children
@@ -547,7 +549,7 @@ function list(rows, more, has) {
 addEventListener("keydown", e => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && canopy && !give.open && "+=-0".includes(e.key)) { e.preventDefault(); e.key === "0" ? whole() : nearer(e.key === "-" ? 1 / 1.4 : 1.4) }
   if (e.key === "Escape" && !give.open) mode ? newAsk() : side && show(null)
-  if (e.key === "/" && !e.target.closest("input, textarea, select") && name) { e.preventDefault(); field.focus() }
+  if (e.key === "/" && !e.target.closest("input, textarea, select") && name) { e.preventDefault(); uncover(); field.focus() }
 })
 const tip = $("#tip")
 function tell(e) {
