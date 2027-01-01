@@ -140,6 +140,19 @@ class Life(Case):
         self.assertAlmostEqual(sum(w.get("used", 0) for w in now["way"]), now["used"]["Intelligence"])
         self.assertEqual(now["did"], {"Web tool": {"times": 2, "last": "Searches the web for tides"}, "File tool": {"times": 2, "last": "Reads result.txt"}, "result.txt": {"times": 2, "last": "Reads result.txt"}})
 
+    def test_what_became_of_all_asks(self):
+        c = self.open({**YES, "answer": "no"}, YES, DONE, DONE, YES, DONE, {**YES, "answer": "part", "will_be_true": "Half."})
+        self.ask(c)
+        i, _ = self.ask(c)
+        c.reply("Person", "Research", i, "send back", "More.")
+        self.settled(c)
+        i = c.ask("Person", "Research", "Changed.", replaces=i)
+        self.settled(c)
+        c.reply("Person", "Research", i, "accept")
+        self.ask(c)
+        self.ask(c, "This one waits.")
+        self.assertEqual(c.look("Research")["worked_out"]["so_far"], {"asked": 4, "promised": 1, "sent back": 1, "open": 2, "not promised": 1, "at work": 0, "finished": 0, "accepted": 1, "ended": 0})
+
     def test_ending(self):
         c = self.open(YES, {**DONE, "answer": "no"})
         i, _ = self.ask(c)
@@ -503,6 +516,8 @@ class Record(Case):
             self.assertEqual(json.dumps(c.look("Research")), json.dumps(work_out("Research", c.rows("Research"))))
             for p in c.look("Research")["promises"].values():
                 self.assertAlmostEqual(sum(w.get("used", 0) for w in p["worked_out"]["way"]), p["worked_out"]["used"].get("Intelligence", 0))
+            n = c.look("Research")["worked_out"]["so_far"]
+            self.assertEqual(sum(n[k] for k in ("open", "not promised", "at work", "finished", "accepted", "ended")), n["asked"])
 
         c = self.open(start=50)
         c.run, seen = run, set()

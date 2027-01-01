@@ -7,11 +7,12 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import agent
-from canopy import Canopies, Refused, tell
+from canopy import SMALLEST, TRIES, Canopies, Refused, tell
 
 HERE = Path(__file__).resolve().parent
 KINDS = mimetypes.MimeTypes()  # the built-in list, not what this computer has registered
 KINDS.add_type("font/woff2", ".woff2")
+CONSTRAINTS = [["Promises at work at the same time", 1], ["Failures in a row, then it waits for you", TRIES], ["Least intelligence to start an agent, in US dollars", SMALLEST]]
 
 
 class Door(BaseHTTPRequestHandler):
@@ -85,7 +86,7 @@ class Door(BaseHTTPRequestHandler):
                 "canopy": {**canopy, "promises": {i: p for i, p in canopy["promises"].items() if i not in left_out[0]},
                            "resources": {n: {**r, "worked_out": {**r["worked_out"], "file": bool(self.canopies.file(canopy, n)), "changed": self.canopies.changed_since(canopy, n)}}
                                          for n, r in canopy["resources"].items() if n not in left_out[1]},
-                           "worked_out": {**canopy["worked_out"], "folder": str(self.canopies.files_of(canopy))}},
+                           "worked_out": {**canopy["worked_out"], "folder": str(self.canopies.files_of(canopy)), "constraints": CONSTRAINTS}},
                 "last": last, "more": more, "record": [
                     {"id": i, "at": at, "by": by, "what": what, "promise": i if what == "asked" else d.get("promise"), "words": tell(what, d)}
                     for i, at, by, what, d in rows[1 if more["record"] else 0:]]})

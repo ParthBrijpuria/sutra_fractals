@@ -175,12 +175,28 @@ def work_out(name, rows, canopy=None):
     for r in resources.values():
         if r["how_much"] is not None:
             r["worked_out"]["free"] = r["how_much"] - r["worked_out"]["used"] - r["worked_out"]["held"]
+    canopy["worked_out"]["so_far"] = so_far(promises)
     waiting = sorted((p["worked_out"]["place"], i) for i, p in promises.items() if p["worked_out"]["standing"] != "closed")
     for n, (_, i) in enumerate(waiting):
         now = promises[i]["worked_out"]
         now["waits_for_its_turn"] = n > 0
         now["stuck"] = None if n or now["turn"] != "from" else why_stuck(canopy, promises[i])
     return canopy
+
+
+def so_far(promises):
+    """How many asks there were and what became of them. A promise that took the place of another is the same ask."""
+    asks, agreed, sent_back = {}, set(), 0
+    for p in promises.values():
+        now = p["worked_out"]
+        asks[now["place"]] = now
+        for w in now["way"]:
+            sent_back += w["what"] == "sent back"
+            if w["what"] == "said yes" or w.get("answer") == "yes":
+                agreed.add(now["place"])
+    ends = [("not promised" if place not in agreed else "accepted" if now["closed_as"] == "done" else "ended") if now["standing"] == "closed"
+            else {"asked": "open", "agreed": "at work", "handed over": "finished"}[now["standing"]] for place, now in asks.items()]
+    return {"asked": len(asks), "promised": len(agreed), "sent back": sent_back, **{e: ends.count(e) for e in ("open", "not promised", "at work", "finished", "accepted", "ended")}}
 
 
 def in_short(what, d, run_used):
