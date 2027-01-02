@@ -210,18 +210,35 @@ const KINDS = { // [word, sign]; the colours are in the style sheet
   reads: ["Reads", "M12 7C9.5 5 6.5 5 4 5.5V18c2.5-.5 5.5-.5 8 1.5 2.5-2 5.5-2 8-1.5V5.5C17.5 5 14.5 5 12 7ZM12 7v12.5"], searches: ["Searches", "M5 11a6 6 0 1 0 12 0a6 6 0 1 0-12 0M15.5 15.5L20 20"],
   writes: ["Writes", "M7 4h7l4 4v12H7ZM12.5 10.5v6M9.5 13.5h6"], changes: ["Changes", "M5 19l1-4L16 5l3 3L9 18ZM14 7l3 3"],
   looks: ["Looks at", "M2.5 12C5 7.5 8.5 5.5 12 5.5S19 7.5 21.5 12C19 16.5 15.5 18.5 12 18.5S5 16.5 2.5 12ZM9.3 12a2.7 2.7 0 1 0 5.4 0a2.7 2.7 0 1 0-5.4 0"], reminded: ["Reminded", "M9 14 4 9l5-5M4 9h10a5.5 5.5 0 0 1 0 11h-3"] }
-function tag(x, now) { // {kind, what, screens, n: how often in a row, at}
-  const [word, d] = KINDS[x.kind] || [x.kind, ""], what = x.what?.replace(/^https?:\/\/(www\.)?/, ""), on = x.screens?.length ? x.screens.join(" and ") : ""
-  return h("span.tag." + x.kind + (now ? ".now" : "") + (x.failed ? ".not" : ""), { title: [word, x.what, on && "on " + on, x.failed && "(did not work)", x.at && clockTime(x.at)].filter(Boolean).join(" ") }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d })), h("b", {}, word), what && h("span", {}, what), on && h("i", {}, h("span.off", {}, "on "), on, x.failed && ", didn't work"), !on && x.failed && h("i", {}, "didn't work"), x.n > 1 && h("em", {}, "×" + x.n))
+function pill(kind, title, word, what, ...kids) {
+  return h("span.tag." + kind, { title }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: KINDS[kind.split(".")[0]]?.[1] || "" })), h("b", {}, word), what && (what.nodeType ? what : h("span", {}, what)), kids)
 }
-const same = (a, b) => a && a.kind === b.kind && a.what === b.what && !a.failed === !b.failed && (a.screens || []).join() === (b.screens || []).join()
+const bare = what => what?.replace(/^https?:\/\/(www\.)?/, "")
+const inFiles = x => x.kind === "searches" && !x.web // what it looks for there is a pattern, and no words for people
+function tag(x, now) { // one step: {kind, what, screens, n: how often in a row, at}
+  const word = inFiles(x) ? "Searches its files" : KINDS[x.kind]?.[0] || x.kind, on = x.screens?.length ? x.screens.join(" and ") : ""
+  return pill(x.kind + (now ? ".now" : "") + (x.failed ? ".not" : ""), [word, inFiles(x) && "for", x.what, on && "on " + on, x.failed && "(did not work)", x.at && clockTime(x.at)].filter(Boolean).join(" "), word, !inFiles(x) && bare(x.what),
+    on && h("i", {}, h("span.off", {}, "on "), on, x.failed && ", didn't work"), !on && x.failed && h("i", {}, "didn't work"), x.n > 1 && h("em", {}, "×" + x.n))
+}
+const same = (a, b) => a && a.kind === b.kind && (a.what === b.what || inFiles(a) && inFiles(b)) && !a.failed === !b.failed && (a.screens || []).join() === (b.screens || []).join()
 const counted = did => did.reduce((all, x) => {
   const was = all.at(-1)
-  if (same(was, x)) was.n++
+  if (same(was, x)) { was.n++; if (was.what !== x.what) was.what += ", " + x.what }
   else if (x.kind === "looks" && was?.kind === "looks" && was.what === x.what && was.n === 1 && !was.failed && !x.failed && was.screens.length === 1 && x.screens.length) was.screens = [...was.screens, ...x.screens] // on one screen and then on the other
   else all.push({ ...x, n: 1 })
   return all
 }, [])
+const DONE = { reads: "Read", writes: "Wrote", changes: "Changed", looks: "Looked", reminded: "Reminded" }
+function totals(a) { // what the whole run comes to: one tag for each kind
+  const all = Object.entries(DONE).flatMap(([kind, word]) => {
+    const xs = a.did.filter(x => x.kind === kind && !x.failed), often = new Map(), n = xs.length; if (!n) return []
+    for (const x of xs) often.set(x.what, (often.get(x.what) || 0) + 1)
+    const web = xs.filter(x => x.web).length, one = often.size === 1, reads = kind === "reads", named = reads || kind === "writes" || kind === "changes"
+    return pill(kind, `${word} ${[...often].map(([what, k]) => what + (k > 1 ? ` ×${k}` : "")).join(", ")}`, word, named && h(reads && !one ? "span" : "span.name", {}, one ? bare(xs[0].what) : `${often.size} ${!web ? "files" : web === n ? "pages" : "files and pages"}`),
+      n > 1 && h(reads && !one ? "em.spare" : "em", {}, "×" + n))
+  })
+  return all.length || awake(a) || !a.did.length ? all : [tag(counted(a.did).at(-1))]
+}
 function agents(rows) { // {id of its waking: an agent, with what it did}
   const all = {}
   for (const { run, what, at, promise, d } of rows) {
@@ -243,10 +260,17 @@ function facts_of(a) { // how long and what it used
   return h("span.much", {}, awake(a) ? h("span", { "data-from": a.at }) : a.end && lasts(a.end - a.at), used != null && ` · ${awake(a) || a.about ? "about " : ""}${used > 0 && used < .005 ? "under $0.01" : usd(used)}`)
 }
 const does = a => a && awake(a) ? a.did.at(-1) : null // now
-function story(a, most = 24) { // its tags, in the order in which it did it
-  const all = counted(a.did), key = "t" + a.id, few = all.length > most + 3 && !opened.has(key), box = h("div.tags", {})
-  const fill = few => box.replaceChildren(...[few && h("button.link", { type: "button", onclick: () => { opened.add(key); fill(false) } }, `${all.length - most} before`), ...(few ? all.slice(-most) : all).map((x, i, xs) => tag(x, awake(a) && i === xs.length - 1))].filter(Boolean))
-  fill(few); return box
+function story(a, card) { // what it did: the totals, and a click opens every step in its order
+  const sum = totals(a), key = "t" + a.id, now = does(a), steps = h("div.tags", {})
+  const fill = () => { const open = opened.has(key); steps.replaceChildren(...open ? counted(a.did).map((x, i, xs) => tag(x, now && i === xs.length - 1)) : now ? [tag(now, true)] : []); return open }
+  const open = !card && fill(); if (card && now) steps.append(tag(now, true))
+  if (card || a.did.length <= sum.length) return [h("div.tags.sum", {}, sum), steps]
+  return [h("button.tags.sum", { type: "button", "aria-expanded": String(open), "aria-label": `${sum.map(e => e.title).join(". ") || "What it did"}. Every step`, onclick: e => { opened.has(key) ? opened.delete(key) : opened.add(key); e.currentTarget.ariaExpanded = fill() } }, sum.length ? sum : h("span.dim", {}, "Every step")), steps]
+}
+function fit(box) { // never more than two rows: if they don't fit, the names of the files go, then the signs and "5 files"
+  let all = [...box.querySelectorAll(".sum")]
+  for (const e of all) e.classList.remove("tight", "tighter")
+  for (const less of ["tight", "tighter"]) { all = all.filter(e => new Set([...e.children].map(t => t.offsetTop)).size > 2); for (const e of all) e.classList.add(less) }
 }
 
 /* ---------- the life of a promise: how far it is on its way, and what it takes ---------- */
@@ -273,6 +297,10 @@ function phases(p) { // [{s: how long, used, about: an estimate, from: it runs s
 }
 const agentsOf = id => Object.values(agents(record.filter(r => r.promise === +id)))
 const unseen = d => d?.unseen?.length > 0 && h("p.unseen", {}, d.unseen.join(" "))
+function looked(r) { // the program found nothing that wasn't seen: then these were, after their last change
+  const all = new Set(r.d.unseen ? record.filter(x => x.promise === r.promise && x.id < r.id && x.what === "step").flatMap(x => x.d.did).filter(x => x.kind === "looks" && !x.failed).map(x => x.what) : []), names = r.d.made.map(handle).filter(n => all.has(n))
+  return names.length > 0 && h("p.seen", {}, `${names.join(", ")} ${names.length > 1 ? "were seen after their" : "was seen after its"} last change.`)
+}
 function life(id, p) {
   const w = p.worked_out, { all, now, been, back } = phases(p), you = p.to === ME ? "you" : p.to, about = all.some(a => a.about)
   const before = []; for (let q = canopy.promises[w.replaces]; q; q = canopy.promises[q.worked_out.replaces]) before.push(q.worked_out.used[INTELLIGENCE] || 0)
@@ -381,11 +409,11 @@ function stage() {
         (handed || done) && [h("circle", { cx: x + R, cy: v, r: .95 * rem, fill: "#0a0a0a" }), h("path.gem", { d: GEM(x + R, v, .55 * rem), fill: done ? "var(--done)" : C })]))
       if (before) count("before", `+${before}`, X(0), v, `${before} agents before`, ["promise", +id])
       here.forEach((a, k) => {
-        const on = a === busy, size = on ? tall * 1.35 : tall, cx = X(k + !!before), cy = v, e = hit("a" + a.id, `${title(a)} ${role(a)}. ${counted(a.did).map(t => tag(t).title).join(", ")}`, () => { show(["promise", +id]); $(`#side [data-run="${a.id}"]`)?.scrollIntoView() },
+        const on = a === busy, size = on ? tall * 1.35 : tall, cx = X(k + !!before), cy = v, e = hit("a" + a.id, `${title(a)} ${role(a)}. ${totals(a).map(e => e.getAttribute("title")).join(", ")}`, () => { show(["promise", +id]); $(`#side [data-run="${a.id}"]`)?.scrollIntoView() },
           h("circle", { cx, cy, r: size * .64, fill: "#0a0a0a" }), on && h("circle.glow", { cx, cy, r: size * .92, fill: look_of(a)[0], style: sync(3.2) }),
           h("g", { transform: `translate(${cx - size / 2} ${cy - size / 2}) scale(${size / 48})` }, figure(a, { style: sync(6) })),
           h("text", { x: cx, y: cy + size * .5 + 1.3 * rem, style: on ? "fill:#fff;font-weight:500" : "fill:#d4d4d4" }, title(a)), h("text", { x: cx, y: cy + size * .5 + 2.45 * rem, style: "font-size:.8rem" + (a.failed ? ";fill:#ff8f86" : "") }, role(a), on && [" ", h("tspan", { "data-from": a.at })]))
-        e.card = () => [h("b", {}, portrait(a), `${title(a)} ${role(a)}`, facts_of(a)), story(a, 12)]; all.push(e)
+        e.card = () => [h("b", {}, portrait(a), `${title(a)} ${role(a)}`, facts_of(a)), ...story(a, true)]; all.push(e)
       })
     }
     waiting.slice(0, 6).forEach(([i, q], k) => all.push(hit("p" + i, `Waits for its turn: ${cut(brief(q.will_be_true), 300)}`, () => show(["promise", +i]), h("circle", { cx: x - out, cy: v - 2.9 * rem - k * 1.3 * rem, r: 9, fill: "transparent" }), h("circle.lit.ring", { cx: x - out, cy: v - 2.9 * rem - k * 1.3 * rem, r: 4.5, fill: "#0a0a0a", stroke: "#a1a1a1", "stroke-width": 1.5 }))))
@@ -456,7 +484,7 @@ function purse(r) { // what is left of the intelligence; the lighter part of the
     h("div.bar", { "aria-hidden": "true" }, h("i", { style: part(l.free) }), h("i.held", { style: part(l.held) })), h("small", {}, `${usd(l.used)} used` + (l.held > .005 ? `, ${usd(l.held)} held for a promise` : "")))
 }
 const when = at => new Date(at * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })
-const opened = new Set() // the long texts and the long rows of tags that are open
+const opened = new Set() // the long texts and the steps that are open
 function long(text, key, of = "") { // short first
   const open = opened.has(key) || text.length < 260 && text.split("\n").length < 5, p = h("p.words" + of + (open ? "" : ".short"), {}, text)
   return open ? p : [p, h("button.link", { type: "button", onclick: e => { opened.add(key); p.classList.remove("short"); e.target.remove() } }, "Show all")]
@@ -472,7 +500,7 @@ function said(r) { // [what one of the two sides did, its words, more]
     case "said yes": return ["said yes to the offer"]
     case "go on": return ["said: go on"]
     case "sent back": return ["sent it back", d.words]
-    case "handed over": return ["handed over", d.words, h("div.does", {}, canopy.promises[r.promise] ? works(r.promise, d.made) : d.made.map(handle).join(", ")), d.checked && long("Checked: " + d.checked, r.id + "c", ".dim"), unseen(d), d.used?.length > 0 && h("p.dim", {}, "Used " + uses(d.used))]
+    case "handed over": return ["handed over", d.words, h("div.does", {}, canopy.promises[r.promise] ? works(r.promise, d.made) : d.made.map(handle).join(", ")), d.checked && long("Checked: " + d.checked, r.id + "c", ".dim"), unseen(d) || looked(r), d.used?.length > 0 && h("p.dim", {}, "Used " + uses(d.used))]
     case "closed": return [{ done: "accepted", "let go": "ended it", failed: "could not keep it", "answered with no": "closed it", "replaced by another promise": "replaced it" }[d.as] || "closed it"]
     case "started": return ["started the canopy"]
   }
@@ -485,6 +513,7 @@ function chronicle(rows, was, of) { // what happened, the latest first: what an 
     return [h("svg.side" + (r.what === "closed" && r.d.as === "done" ? ".done" : ""), { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: me ? PERSON : CANOPY })), h("b", {}, me ? `${who(r.by)} ${does}` : does && does[0].toUpperCase() + does.slice(1)), h("time", {}, clockTime(r.at)), h("div", {}, text && long(text, r.id), kids)]
   } })
   else if (!mine.has(r.run)) { mine.add(r.run); const a = all[r.run]; items.push({ key: "a" + a.id, n: a.size + (awake(a) ? "+" : ""), at: a.at, run: a.id, draw: () => [portrait(a), h("b", {}, `${title(a)} ${role(a)}`, facts_of(a)), h("time", {}, clockTime(a.at)), h("div", {}, story(a), a.note && h("p" + (a.failed ? ".failed" : ".dim"), {}, a.note))] }) }
+  const held = document.activeElement?.closest(".story button.sum") && document.activeElement.closest("li").dataset.key
   const ol = was || h("ol.story", { "data-of": of }), old = new Map([...ol.children].map(e => [e.dataset.key, e])), day = at => new Date(at * 1000).toLocaleDateString([], { dateStyle: "medium" })
   const next = items.reverse().flatMap((x, i, xs) => {
     const kept = old.get(x.key), e = kept?.dataset.n === String(x.n) ? kept : h("li" + (x.run ? ".run" : ""), { "data-key": x.key, "data-n": x.n, "data-run": x.run }, x.draw()), today = day(x.at)
@@ -492,6 +521,7 @@ function chronicle(rows, was, of) { // what happened, the latest first: what an 
   })
   const stay = new Set(next); for (const e of old.values()) if (!stay.has(e)) e.remove()
   let at = ol.firstChild; for (const e of next) e === at ? at = at.nextSibling : ol.insertBefore(e, at) // what one reads doesn't move
+  if (held && !document.activeElement?.closest(".story")) ol.querySelector(`[data-key="${held}"] .sum`)?.focus({ preventScroll: true })
   return ol
 }
 function panel(fresh) {
@@ -505,7 +535,7 @@ function panel(fresh) {
   let kids
   if (kind === "record") {
     const was = e.querySelector("ol"), ours = was?.dataset.of === name && !fresh, all = chronicle(record, ours && was, name)
-    if (ours) return // it is in its place, and stays where one reads
+    fit(e); if (ours) return // it is in its place, and stays where one reads
     kids = [top("Record"), all, further("record")]
   } else if (kind === "overview") kids = [top("Overview"), overview(canopy)]
   else if (kind === "promises") kids = [top("Promises"), list(Object.entries(canopy.promises).reverse().map(([i, p]) => h("li.who", {}, h("button", { type: "button", onclick: () => show(["promise", +i]) }, mark(p), h("b", {}, brief(p.will_be_true)), h("small." + tone(p), {}, standing(p))))), "Nothing promised yet."), further("promises")]
@@ -532,7 +562,7 @@ function panel(fresh) {
       l.made_by && ["Made for", link(by ? cut(brief(by.will_be_true), 160) : "an older promise", ["promise", +l.made_by])], l.changed && ["Since you accepted it", l.file ? "It was changed. What you accepted is kept." : "It was taken away. What you accepted is kept."]]),
       h("div.row", {}, l.file && h("a.main", { href: fileURL(key), target: "_blank", rel: "noopener" }, sign("open"), l.changed ? "Open as it is now" : "Open"), l.changed && h("a", { href: keptURL(l.kept, key), target: "_blank", rel: "noopener" }, sign("open"), "Open what you accepted"), r.how_much != null && key !== INTELLIGENCE && h("button", { type: "button", onclick: () => openGive({ resource: r.what_it_is, use_counts: r.use_counts }) }, "Give more"))]
   }
-  e.replaceChildren(...kids.flat(Infinity).filter(Boolean)); e.scrollTop = fresh ? 0 : at
+  e.replaceChildren(...kids.flat(Infinity).filter(Boolean)); fit(e); e.scrollTop = fresh ? 0 : at
   if (focus && !fresh) ([...e.querySelectorAll("button, a")].find(b => held.dataset.of ? b.dataset.of === held.dataset.of : b.textContent === focus) || e).focus({ preventScroll: true })
 }
 
@@ -648,7 +678,7 @@ addEventListener("keydown", e => {
 const tip = $("#tip")
 function tell(e) {
   const t = e.target.closest?.("[data-tip]"); tip.hidden = !t; if (!t) return
-  tip.className = t.card ? "card" : ""; if (t.card) { tip.replaceChildren(...t.card()); clock() } else tip.textContent = t.dataset.tip
+  tip.className = t.card ? "card" : ""; if (t.card) { tip.replaceChildren(...t.card()); clock(); fit(tip) } else tip.textContent = t.dataset.tip
   const b = e.clientX ? { x: e.clientX, y: e.clientY } : (r => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 }))(t.getBoundingClientRect())
   tip.style.left = Math.min(b.x + 14, innerWidth - tip.offsetWidth - 12) + "px"; tip.style.top = Math.min(b.y + 16, innerHeight - tip.offsetHeight - 12) + "px"
 }
@@ -678,7 +708,7 @@ board.addEventListener("focusin", e => { // what the keyboard reaches must be se
 })
 board.onpointerleave = () => tip.hidden = true
 $("#stage").addEventListener("focusin", e => e.target.matches(":focus-visible") && tell(e)); $("#stage").addEventListener("focusout", () => tip.hidden = true)
-addEventListener("resize", stage)
+addEventListener("resize", () => { stage(); fit($("#side")) })
 
 ;(async () => {
   let first; for (;;) { try { first = await latest(); break } catch { $("#lost").hidden = false; await new Promise(r => setTimeout(r, 1000)) } }
