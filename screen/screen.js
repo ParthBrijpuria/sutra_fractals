@@ -260,12 +260,16 @@ function facts_of(a) { // how long and what it used
   return h("span.much", {}, awake(a) ? h("span", { "data-from": a.at }) : a.end && lasts(a.end - a.at), used != null && ` · ${awake(a) || a.about ? "about " : ""}${used > 0 && used < .005 ? "under $0.01" : usd(used)}`)
 }
 const does = a => a && awake(a) ? a.did.at(-1) : null // now
-function story(a, card) { // what it did: the totals, and a click opens every step in its order
-  const sum = totals(a), key = "t" + a.id, now = does(a), steps = h("div.tags", {})
-  const fill = () => { const open = opened.has(key); steps.replaceChildren(...open ? counted(a.did).map((x, i, xs) => tag(x, now && i === xs.length - 1)) : now ? [tag(now, true)] : []); return open }
-  const open = !card && fill(); if (card && now) steps.append(tag(now, true))
+function story(a, card) { // what it did: the totals, and a click puts every step in its order in their place
+  const sum = totals(a), key = "t" + a.id, now = does(a), steps = h("div.tags", {}, now && tag(now, true))
   if (card || a.did.length <= sum.length) return [h("div.tags.sum", {}, sum), steps]
-  return [h("button.tags.sum", { type: "button", "aria-expanded": String(open), "aria-label": `${sum.map(e => e.title).join(". ") || "What it did"}. Every step`, onclick: e => { opened.has(key) ? opened.delete(key) : opened.add(key); e.currentTarget.ariaExpanded = fill() } }, sum.length ? sum : h("span.dim", {}, "Every step")), steps]
+  const head = h("button.tags.sum", { type: "button", "aria-label": `${sum.map(e => e.title).join(". ") || "What it did"}. Every step`, onclick: () => { opened.has(key) ? opened.delete(key) : opened.add(key); fill(); fit(head.parentNode) } })
+  const fill = () => {
+    const open = opened.has(key); head.ariaExpanded = open
+    head.replaceChildren(...sum.length && !open ? sum : [h("span.dim", {}, "Every step")])
+    steps.replaceChildren(...open ? [...counted(a.did).map((x, i, xs) => tag(x, now && i === xs.length - 1))] : now ? [tag(now, true)] : [])
+  }
+  fill(); return [head, steps]
 }
 function fit(box) { // never more than two rows: if they don't fit, the names of the files go, then the signs and "5 files"
   let all = [...box.querySelectorAll(".sum")]
