@@ -71,6 +71,7 @@ def says(to):
         form["used"] = NAMED
         form["made"] = {"type": "array", "items": {"type": "object", "required": ["file", "what_it_is"], "properties": {
             "file": {"type": "string", "description": "path inside the folder"}, "what_it_is": {"type": "string"}}}}
+        form["open_first"] = {"type": "string", "description": "the one file in made that the asker should open first; empty if there is none, such as four logos to choose from"}
     return {"type": "object", "properties": form, "required": list(form)}
 
 

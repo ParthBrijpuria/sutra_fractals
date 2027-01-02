@@ -60,7 +60,7 @@ Every request carries the header `X-Door: 1`. A refusal has a status of 400 or m
 - **promise**: `from`, `to`, `will_be_true`, `rests_on: [{resource, how_much}]`, and in `worked_out`:
   - `standing`: `asked`, `agreed`, `handed over` or `closed`; `closed_as`: `done`, `failed`, `let go`, `answered with no` or `replaced by another promise`
   - `turn`: `from` (the canopy), `to` (the asker) or null. `waits_for_its_turn`: an earlier promise is still open. `stuck`: why nothing more is started, or null
-  - `answer`: `{answer: yes | part | more | no, words, will_be_true, rests_on, needs}`. `handover`: `{words, checked, made, used, unseen}`; `unseen`: what the agent hasn't seen since its last change, one sentence each (old ones don't have it)
+  - `answer`: `{answer: yes | part | more | no, words, will_be_true, rests_on, needs}`. `handover`: `{words, checked, made, open_first, used, unseen}`; `open_first`: the file in `made` that the agent says to open first, or null (old ones don't have it); `unseen`: what the agent hasn't seen since its last change, one sentence each (old ones don't have it)
   - `has_asked`: it has asked its one question; the question and the reply are added to `will_be_true`
   - `failures`: how often in a row the agent failed; after three the promise is `stuck` until somebody says `go on`
   - `awake`: null, or `{run, since, to, used}` while an agent is awake for it: `run` is the number of its entry `woke`, `to` is `answer` or `work`, `used` what this run has used so far (an estimate). With `turn: from` and no agent it starts as soon as there is room: at most 8 agents run at the same time, over all canopies

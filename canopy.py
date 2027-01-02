@@ -774,4 +774,6 @@ class Canopies:
             if amount(x["how_much"]) > left_of(p, name) + 1e-9:
                 raise Refused(f"It used {x['how_much']:g} of {name}, but the promise rests on {left_of(p, name):g}.")
             used.append({"resource": name, "how_much": x["how_much"]})
-        return "handed over", {"words": words(reply["words"]), "made": made, "checked": words(reply["checked"]), "used": used, "unseen": self.unseen(canopy, names)}
+        first = self.file(canopy, str(reply.get("open_first") or "."))
+        first = first and first.relative_to(self.files_of(canopy).resolve()).as_posix()
+        return "handed over", {"words": words(reply["words"]), "made": made, "open_first": first if first in names else None, "checked": words(reply["checked"]), "used": used, "unseen": self.unseen(canopy, names)}

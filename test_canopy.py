@@ -657,6 +657,16 @@ class Record(Case):
             self.assertIn(words, told)
         self.assertNotIn("Other", told)
 
+    def test_what_to_open_first_is_one_of_the_files(self):
+        c = self.open()
+        for said, first in (("result.txt", "result.txt"), ("./result.txt", "result.txt"), ("", None), ("other.txt", None), ("record.txt", None), ("../record.db", None), (["x"], None)):
+            self.agent.replies = [YES, {**DONE, "open_first": said}]
+            i, p = self.ask(c)
+            self.assertEqual(p["worked_out"]["handover"]["open_first"], first, said)
+            c.reply("Person", "Research", i, "accept")
+            c.give("Person", "Research", "Intelligence", "used up", 1)
+        self.assertIsNone(self.ask(c)[1]["worked_out"]["handover"]["open_first"])  # the agent left it out
+
     def test_a_hard_stop(self):
         c = self.open(start=5)
         i = c.add("Research", "Person", "asked", will_be_true="Write.", replaces=None)  # the program died in the first run
