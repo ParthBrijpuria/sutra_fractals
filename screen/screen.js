@@ -4,6 +4,7 @@ const still = matchMedia("(prefers-reduced-motion: reduce)")
 let name = null      // the canopy on the screen
 let last = 0         // the newest entry of its record that is here
 let canopy = null, record = []
+let going = [], just = new Map() // what the agent does at this moment, and what was written down a moment ago
 let mode = null      // where typed words go: null is a new ask, else a promise: {of, verb, label, hint, text, send, fits}
 let deep = 10        // so many closed promises and made resources are here, and ten times as many entries
 let older = {}       // of what there is more: {promises, resources, record}
@@ -55,6 +56,12 @@ function mark(p) { // a promise: how far it is on its way, and the finished work
 const GEM = (x, y, r) => `M${x} ${y - r}l${r} ${r}l${-r} ${r}l${-r} ${-r}z`
 const isOpen = p => p.worked_out.standing !== "closed"
 const fileURL = file => "/files/" + [name, ...file.split("/")].map(encodeURIComponent).join("/")
+const fileLink = (file, kind, attrs, ...kids) => h("a." + kind, { href: fileURL(file), target: "_blank", rel: "noopener", onclick: e => { if (e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); openFile(file) }, ...attrs }, kids)
+async function openFile(file) { // in the app of this computer; which one, the program decides
+  refused(null)
+  try { if ((await knock("/open", { name, file })).opened === "browser") open(fileURL(file), "_blank", "noopener") }
+  catch (e) { if (!(e instanceof No)) throw e; refused(e.message) }
+}
 
 /* ---------- the door ---------- */
 class No extends Error {}
@@ -93,7 +100,11 @@ async function look() {
     const s = await knock(`/canopy?name=${encodeURIComponent(asked)}&since=${since}&most=${far}`)
     await press
     $("#lost").hidden = true
-    if (!s || asked !== name || far !== deep || s.last <= last) return
+    if (!s || asked !== name || far !== deep) return
+    const other = JSON.stringify(going) !== JSON.stringify(s.now || []), fresh = since && s.canopy ? s.record.filter(r => r.id > last && r.what === "step").flatMap(r => r.d.did) : []
+    for (const x of [...fresh, ...(s.now || []).filter(x => x.done)]) if (!x.failed && !x.web && HOW[x.kind] && !going.some(y => y.done && y.kind === x.kind && y.what === x.what)) just.set(low(x.what), { ...x, just: performance.now() }) // what was over quickly is still seen
+    going = s.now || []
+    if (!s.canopy || s.last <= last) return other && canopy && draw()
     if (!since) $("#side ol.story")?.removeAttribute("data-of") // all of it is new
     record = since ? [...record, ...s.record.filter(r => r.id > last)] : s.record; older = since ? { ...s.more, record: older.record } : s.more
     last = s.last; canopy = s.canopy
@@ -106,7 +117,7 @@ async function look() {
 async function showOlder() { deep *= 3; last = 0; await look() }
 const latest = async () => (await theList("", 1)).canopies[0]?.name
 async function choose(n) {
-  name = n; last = 0; deep = 10; seen = null; allKept = false; canopy = null; record = []; known = null; view = { x: 0, y: 0, k: 1 }
+  name = n; last = 0; deep = 10; seen = null; allKept = false; canopy = null; record = []; going = []; just.clear(); known = null; view = { x: 0, y: 0, k: 1 }
   setMode(null); field.value = ""; show(null); refused(null)
   history.replaceState(null, "", n ? "#" + encodeURIComponent(n) : location.pathname)
   $("#which span").textContent = n || ""; lookAtAll().catch(() => {})
@@ -163,8 +174,17 @@ const quoted = p => `“${cut(brief(p.will_be_true), 70)}”`
 const toReply = (id, quiet) => setMode({ of: id, verb: "Reply", label: "Your reply to the question", hint: "Your reply", send: t => reply(+id, "tell", t), fits: asks }, quiet)
 const buttons = (id, p) => { const a = actions(id, p); return a.length ? h("div.row", {}, a.map(([t, f, main]) => h(main ? "button.main" : t === "End it" ? "button.quiet" : "button", { type: "button", onclick: async e => { e.target.disabled = true; await f(); e.target.disabled = false; if (canopy) draw() } }, t))) : null }
 const keptURL = (id, file) => fileURL(`kept/${id}/${file}`) // as it was accepted, whatever happened to the file later
-const works = (id, made) => made.map(m => { const file = handle(m), kept = canopy.promises[id].worked_out.kept.includes(file), r = canopy.resources[file]
-  return kept || (r ? r.worked_out.file : older.resources) ? h("a.file", { href: kept ? keptURL(id, file) : fileURL(file), target: "_blank", rel: "noopener", title: more(m) + (kept ? " (as you accepted it)" : "") }, h("span", {}, file)) : h("span.file.dim", {}, file) })
+function outputOf({ made, words = "" }) { // shortcut: the handover doesn't say which file is the result; take the page its words name first, else index.html, else the first. Read it from there once it does
+  const files = made.map(handle), pages = files.filter(f => /\.html?$/i.test(f)), all = pages.length ? pages : files, at = f => low(words).indexOf(low(f))
+  return all.filter(f => at(f) >= 0).sort((a, b) => at(a) - at(b))[0] || all.find(f => low(f) === "index.html") || all[0]
+}
+function works(id, hand) { // the result as a button, then the other files
+  const result = outputOf(hand), all = hand.made.map(m => {
+    const file = handle(m), kept = canopy.promises[id].worked_out.kept.includes(file), r = canopy.resources[file], main = file === result, kind = main ? "output" : "file", says = main ? [sign("open"), "View output"] : h("span", {}, file), title = main ? `${file}: ${more(m)}` : more(m)
+    return kept && !(r?.worked_out.file && !r.worked_out.changed) ? h("a." + kind, { href: keptURL(id, file), target: "_blank", rel: "noopener", title: `${title} (as you accepted it)` }, says)
+      : (r ? r.worked_out.file : older.resources) ? fileLink(file, kind, { title }, says) : h("span.file.dim", {}, file) })
+  return all.sort((a, b) => b.matches(".output") - a.matches(".output"))
+}
 
 /* ---------- drawing ---------- */
 function draw() {
@@ -183,7 +203,7 @@ function draw() {
     const step = does(agentsOf(id).at(-1))
     const text = w.stuck || (w.standing === "handed over" || w.closed_as === "done" ? w.handover?.words : isOpen(p) && w.turn === "from" ? null
       : isOpen(p) || w.closed_as === "answered with no" || w.closed_as === "failed" && w.answer?.answer !== "yes" ? w.answer?.words : null) // an old yes says nothing about how it ended
-    const made = (w.standing === "handed over" || w.closed_as === "done") && w.handover ? works(id, w.handover.made) : []
+    const made = (w.standing === "handed over" || w.closed_as === "done") && w.handover ? works(id, w.handover) : []
     const mine = needsMe(p), all = () => show(["promise", +id])
     n.className = mine || made.length > 1 ? "tall" : "" // files and actions get a row of their own
     n.replaceChildren(mark(p), h("div.about", { tabindex: -1 },
@@ -259,15 +279,16 @@ function facts_of(a) { // how long and what it used
   const used = awake(a) ? canopy.promises[a.promise].worked_out.awake.used : a.used
   return h("span.much", {}, awake(a) ? h("span", { "data-from": a.at }) : a.end && lasts(a.end - a.at), used != null && ` · ${awake(a) || a.about ? "about " : ""}${used > 0 && used < .005 ? "under $0.01" : usd(used)}`)
 }
-const does = a => a && awake(a) ? a.did.at(-1) : null // now
+const goes = a => a && going.findLast(x => x.run === a.id && !x.done && !x.failed) // at this moment
+const does = a => a && awake(a) ? goes(a) || a.did.at(-1) : null // now, or last
 function story(a, card) { // what it did: the totals, and a click puts every step in its order in their place
   const sum = totals(a), key = "t" + a.id, now = does(a), steps = h("div.tags", {}, now && tag(now, true))
   if (card || a.did.length <= sum.length) return [h("div.tags.sum", {}, sum), steps]
   const head = h("button.tags.sum", { type: "button", "aria-label": `${sum.map(e => e.title).join(". ") || "What it did"}. Every step`, onclick: () => { opened.has(key) ? opened.delete(key) : opened.add(key); fill(); fit(head.parentNode) } })
   const fill = () => {
-    const open = opened.has(key); head.ariaExpanded = open
+    const open = opened.has(key), live = goes(a); head.ariaExpanded = open
     head.replaceChildren(...sum.length && !open ? sum : [h("span.dim", {}, "Every step")])
-    steps.replaceChildren(...open ? [...counted(a.did).map((x, i, xs) => tag(x, now && i === xs.length - 1))] : now ? [tag(now, true)] : [])
+    steps.replaceChildren(...open ? [...counted(a.did).map((x, i, xs) => tag(x, now && !live && i === xs.length - 1)), ...live ? [tag(live, true)] : []] : now ? [tag(now, true)] : [])
   }
   fill(); return [head, steps]
 }
@@ -275,6 +296,24 @@ function fit(box) { // never more than two rows: if they don't fit, the names of
   let all = [...box.querySelectorAll(".sum")]
   for (const e of all) e.classList.remove("tight", "tighter")
   for (const less of ["tight", "tighter"]) { all = all.filter(e => new Set([...e.children].map(t => t.offsetTop)).size > 2); for (const e of all) e.classList.add(less) }
+}
+
+/* ---------- the files ---------- */
+const low = file => file.toLowerCase(), HOW = { writes: "written", changes: "changed", reads: "read", looks: "looked at" }
+function rowsOf(id) { // the record of a promise and of what it replaces
+  const chain = new Set(); for (let i = +id; i && !chain.has(i); i = canopy.promises[i]?.worked_out.replaces) chain.add(i)
+  return record.filter(r => chain.has(r.promise))
+}
+function filesOf(id) { // what was handed over, and what was made since, in the order in which it came: {its name in small letters: its name}
+  const w = canopy.promises[id].worked_out, all = new Map(), add = f => all.has(low(f)) || all.set(low(f), f)
+  const hand = made => { const names = new Set(made.map(m => low(handle(m)))); for (const k of [...all.keys()]) names.has(k) || all.delete(k); for (const m of made) add(handle(m)) }
+  for (const r of rowsOf(id)) r.what === "handed over" ? hand(r.d.made) : r.what === "step" && r.d.did.forEach(x => !x.failed && !x.web && (x.kind === "writes" || x.kind === "changes") && add(x.what))
+  if (w.standing === "handed over" || w.closed_as === "done") hand(w.handover.made)
+  return all
+}
+function doneTo(file, id) { // "play.html · written, changed ×3"; only the name when the record of its promise isn't all here
+  const often = {}; if (record.some(r => r.id === +id)) for (const x of [...rowsOf(id).flatMap(r => r.what === "step" ? r.d.did : []), ...going.filter(x => x.done)]) if (!x.failed && !x.web && HOW[x.kind] && low(x.what) === low(file)) often[x.kind] = (often[x.kind] || 0) + 1
+  return [file, Object.keys(HOW).filter(k => often[k]).map(k => HOW[k] + (often[k] > 1 ? ` ×${often[k]}` : "")).join(", ")].filter(Boolean).join(" · ")
 }
 
 /* ---------- the life of a promise: how far it is on its way, and what it takes ---------- */
@@ -300,7 +339,7 @@ function phases(p) { // [{s: how long, used, about: an estimate, from: it runs s
   return { all, now, been, back }
 }
 const agentsOf = id => Object.values(agents(record.filter(r => r.promise === +id)))
-const unseen = d => d?.unseen?.length > 0 && h("p.unseen", {}, d.unseen.join(" "))
+const unseen = d => d?.unseen?.length > 0 && h("p.unseen", {}, d.unseen.slice(0, 3).join(" ") + (d.unseen.length > 3 ? ` And ${d.unseen.length - 3} more like this.` : ""))
 function looked(r) { // the program found nothing that wasn't seen: then these were, after their last change
   const all = new Set(r.d.unseen ? record.filter(x => x.promise === r.promise && x.id < r.id && x.what === "step").flatMap(x => x.d.did).filter(x => x.kind === "looks" && !x.failed).map(x => x.what) : []), names = r.d.made.map(handle).filter(n => all.has(n))
   return names.length > 0 && h("p.seen", {}, `${names.join(", ")} ${names.length > 1 ? "were seen after their" : "was seen after its"} last change.`)
@@ -361,15 +400,16 @@ const whole = () => glide({ x: 0, y: 0, k: 1 })
 function stop() { cancelAnimationFrame(gliding); glide.to = null }
 
 /* The canopy: every promise is a line, from the one who asks, through the canopy, back to the one who accepts */
+let spots = new Map() // where each file was last, seen from the middle of the canopy
 function stage() {
   const svg = $("#stage"), had = document.activeElement?.closest?.("#stage .hit")?.dataset.key, rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
   const box = $("#life"); box.hidden = !canopy || !!side || !current()[1]; box.className = shown ? "" : "folded"; $("#unfold").ariaExpanded = shown
-  const low = !side && innerWidth - $("#list").offsetWidth < 36 * rem ? 2.1 * rem : 0 // no room for the tabs beside the name: they go below it
+  const under = !side && innerWidth - $("#list").offsetWidth < 36 * rem ? 2.1 * rem : 0 // no room for the tabs beside the name: they go below it
   document.body.classList.toggle("slim", innerWidth - $("#list").offsetWidth - (side && !covers() ? $("#side").offsetWidth : 0) < 36 * rem) // a narrow dock: its buttons and what the agent does now go below
-  document.body.classList.toggle("low", low > 0); document.body.style.setProperty("--low", low + "px")
+  document.body.classList.toggle("low", under > 0); document.body.style.setProperty("--low", under + "px")
   const way = shown && !box.hidden ? 17.5 * rem : 0, beside = innerWidth - $("#list").offsetWidth - way > 46 * rem // else the dock goes below it
-  document.body.style.setProperty("--way", beside ? way + "px" : "0px"); box.style.maxHeight = (beside ? innerHeight - 1.3 * rem : $("footer").offsetTop - .8 * rem) - 4.3 * rem - low + "px"
-  const L = $("#list").offsetWidth + way, W = innerWidth - L - (side && !covers() ? $("#side").offsetWidth : 0), H = innerHeight, x = L + W / 2, top = 4.6 * rem + low, room = H - $("#now").offsetHeight - $("#mode").offsetHeight - 6.7 * rem - top, y = top + room / 2, R = Math.max(90, Math.min(room / 2, H * .37, W * (side ? .25 : .29))), out = Math.min(R * 1.38, W / 2 - 3 * rem), me = 1.45 * rem
+  document.body.style.setProperty("--way", beside ? way + "px" : "0px"); box.style.maxHeight = (beside ? innerHeight - 1.3 * rem : $("footer").offsetTop - .8 * rem) - 4.3 * rem - under + "px"
+  const L = $("#list").offsetWidth + way, W = innerWidth - L - (side && !covers() ? $("#side").offsetWidth : 0), H = innerHeight, x = L + W / 2, top = 4.6 * rem + under, room = H - $("#now").offsetHeight - $("#mode").offsetHeight - 6.7 * rem - top, y = top + room / 2, R = Math.max(90, Math.min(room / 2, H * .37, W * (side ? .25 : .29))), out = Math.min(R * 1.38, W / 2 - 3 * rem), me = 1.45 * rem
   $("#fold").ariaExpanded = L > way
   document.body.classList.toggle("tight", way > 0 && W < 21 * rem) // no room for both: the life of the promise, until it is folded
   if (mid) { view.x += (x - mid.x) * (1 - view.k); view.y += (y - mid.y) * (1 - view.k) } // the room changed: what is in its middle stays there
@@ -386,7 +426,7 @@ function stage() {
     // the agents of this promise, one after the other on its way; with many, the latest
     const team = p ? agentsOf(id) : [], places = between(Math.floor(R * 1.84 / (4.4 * rem)), 2, 6), here = team.length > places ? team.slice(1 - places) : team, before = team.length - here.length
     const gap = Math.min(R * 1.84 / (here.length + !!before), 8.5 * rem), X = k => x + (k - (here.length + !!before - 1) / 2) * gap, tall = Math.min(2.6 * rem, gap * .62), v = y - Math.max(0, 6.3 * rem - R * .6) // the height of the way: in a small circle above the middle, so that names don't meet
-    const busy = here.findLast(awake), at = busy ? X(here.indexOf(busy) + !!before) : x, now_ = does(busy), tool = now_ && now_.kind !== "thinks" && now_.kind !== "reminded" && (now_.web ? "Web tool" : "File tool")
+    const busy = here.findLast(awake), at = busy ? X(here.indexOf(busy) + !!before) : x, now_ = goes(busy), tool = now_ && (now_.web ? "Web tool" : "File tool")
 
     const has = Object.values(canopy.resources).filter(r => !r.worked_out.made_by), rests = new Set(busy ? p.rests_on.map(r => r.resource) : [])
     has.sort((a, b) => rests.has(handle(b.what_it_is)) - rests.has(handle(a.what_it_is)))
@@ -395,22 +435,59 @@ function stage() {
     const thing = (X, Y, drawn, t, on) => [h("circle", { cx: X, cy: Y, r: 15, fill: "#0a0a0a" }), drawn, h("text", { x: X, y: Y + 1.4 * rem, style: "font-size:.8rem" + (on ? ";fill:#ededed" : "") }, cut(t, 13))]
     const from = v + tall * .675 + 2.9 * rem, shown = few(has), others = has.length - shown.length, spot = row(shown.length + (others > 0))
     shown.forEach((r, k) => { const [X, Y] = spot(k), n = handle(r.what_it_is), on = rests.has(n), uses = on && n === tool, d = Object.hasOwn(SIGNS, n) ? SIGNS[n] : SIGNS.given, c = uses ? look_of(busy)[0] : on ? "#d4d4d4" : "#8a8a8a"
-      if (on) all.unshift(path(`M${at} ${from}C${at} ${(from + Y) / 2} ${X} ${(from + Y) / 2} ${X} ${Y - 12}`, uses ? c : "#fff", uses ? { "stroke-width": 1.8 } : { "stroke-opacity": .3, "stroke-dasharray": "2 5" }))
+      const line = uses && !(HOW[now_.kind] && !now_.web) // else the line goes to the file
+      if (on) all.unshift(path(`M${at} ${from}C${at} ${(from + Y) / 2} ${X} ${(from + Y) / 2} ${X} ${Y - 12}`, line ? c : "#fff", line ? { "stroke-width": 1.8 } : { "stroke-opacity": .3, "stroke-dasharray": "2 5" }))
       all.push(hit("r" + n, cut(r.what_it_is, 300) + (r.how_much != null ? `. ${amount(n, r.how_much - r.worked_out.used)} left` : ""), () => show(["resource", n]), thing(X, Y, h("g", { transform: `translate(${X - .62 * rem} ${Y - .62 * rem}) scale(${1.24 * rem / 24})` }, h("path.lit", { d, fill: "none", stroke: c, "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round" })), n, on))) })
     const count = (key, t, X, Y, label, to) => all.push(hit(key, label, () => show(to), h("circle", { cx: X, cy: Y, r: 15, fill: "#0a0a0a" }), h("text", { x: X, y: Y + 5 }, t)))
     if (others) count("more", `+${others}`, ...spot(shown.length), `${others} more resources`, ["resources"])
-    // what was asked before: the finished work, along the top
-    const past = list.filter(([i, q]) => i !== id && !isOpen(q) && !q.worked_out.closed_as.startsWith("replaced")).reverse(), many = Math.max(past.length, canopy.worked_out.so_far.asked - waiting.length - 1), were = small ? [] : few(past, many), rest = many - were.length, over = row(were.length + (rest > 0), true) // a small circle has no room for names
-    were.forEach(([i, q], k) => { const [X, Y] = over(k), done = q.worked_out.closed_as === "done", made = done ? q.worked_out.handover.made : []
-      all.push(hit("p" + i, `${standing(q)}: ${cut(brief(q.will_be_true), 300)}`, () => show(["promise", +i]), thing(X, Y, done ? h("path.gem", { d: GEM(X, Y, .42 * rem), fill: "var(--done)" }) : h("circle.lit", { cx: X, cy: Y, r: .28 * rem, fill: "none", stroke: "#8a8a8a", "stroke-width": 1.5 }), made.length ? handle(made[0]).replace(/(.{7,})\.\w+$/, "$1") + (made.length > 1 ? ` +${made.length - 1}` : "") : standing(q)))) })
-    if (rest > 0) count("past", `+${rest}`, ...over(were.length), `${rest} more promises`, ["promises"])
+    // the files: those of this promise beside the agent, those of earlier ones along the top, each under the sign of its promise
+    const using = new Map([...just].filter(([, x]) => now - x.just < 1500)); for (const x of going) if (!x.done && !x.failed && !x.web && HOW[x.kind]) using.set(low(x.what), x)
+    const mine_ = p ? filesOf(id) : new Map(), taken = new Set(mine_.keys()), placed = new Map(), dots = [], fresh_ = new Map()
+    const past = list.filter(([i, q]) => i !== id && !isOpen(q) && !q.worked_out.closed_as.startsWith("replaced")).reverse()
+    const theirs = new Map(past.map(([i, q]) => [i, new Map(q.worked_out.closed_as !== "done" ? [] : q.worked_out.handover.made.map(m => [low(handle(m)), handle(m)]).filter(([k]) => !taken.has(k) && taken.add(k)))]))
+    for (const x of going) if (x.kind === "writes" && !x.web && !x.failed && !taken.has(low(x.what))) { mine_.set(low(x.what), x.what); taken.add(low(x.what)) } // a new one is there as soon as it is begun
+    const own = mine_.size; if (small) for (const files of theirs.values()) for (const k of files.keys()) taken.delete(k) // those have no dots here
+    for (const [k, u] of using) if (!u.just && !taken.has(k)) mine_.set(k, u.what) // a file of nobody here, such as one that was given: there only while it is used
+    const pick = (files, most) => { // with many the first ones, and always those in use
+      const all = [...files], few = all.slice(0, most); let k = few.length
+      for (const e of all.slice(most)) if (using.has(e[0]) && !using.get(e[0]).just) { while (k-- > 0 && using.has(few[k][0])); if (k >= 0) few[k] = e }
+      return few
+    }
+    const dot = (key, file, of, X, Y, r, g, kind, text, main) => {
+      const u = using.get(key), says = (main ? "View output: " : "") + doneTo(file, of), e = hit("f" + key, says, () => openFile(file), h("rect", { x: X - g / 2, y: Y - g / 2, width: g + (text ? (text.textContent.length * .45 + .2) * rem : 0), height: g, fill: "transparent" }), u && h("circle.spark", { cx: X, cy: Y, r: r * 2.4, style: u.just ? `animation-delay:${u.just - now}ms` : sync(2) }), main && h("circle.rim", { cx: X, cy: Y, r: r + .28 * rem }), h("circle.file", { cx: X, cy: Y, r }), text)
+      e.classList.add("dot", ...kind.split("."), ...u ? [u.kind, u.just ? "just" : "now"] : []); e.setAttribute("aria-label", main ? says : `${says}. Open it`)
+      placed.set(key, [X, Y, g]); dots.push(e)
+    }
+    const closed = small ? 0 : R < 14 * rem ? 3 : 5, many = Math.max(past.length, canopy.worked_out.so_far.asked - waiting.length - 1), were = past.slice(0, many > closed ? Math.max(0, closed - 1) : closed), rest = many - were.length, over = small ? () => [x - R * .85, y - R * .72] : row(were.length + (rest > 0), true)
+    were.forEach(([i, q], k) => {
+      const [X, Y] = over(k), files = theirs.get(i), few = pick(files, 8), g = .68 * rem, sign_ = mark(q); for (const [n, v] of Object.entries({ x: X - .6 * rem, y: Y - .6 * rem, width: 1.2 * rem, height: 1.2 * rem })) sign_.setAttribute(n, v)
+      all.push(hit("p" + i, `${standing(q)}: ${cut(brief(q.will_be_true), 300)}`, () => show(["promise", +i]), h("circle", { cx: X, cy: Y, r: .85 * rem, fill: "#0a0a0a" }), sign_))
+      few.forEach(([key, file], j) => { const inRow = Math.min(4, few.length - (j - j % 4)); dot(key, file, i, X + (j % 4 - (inRow - 1) / 2) * g, Y + 1.25 * rem + Math.floor(j / 4) * g, .19 * rem, g, "done") })
+      const used = few.find(([key]) => using.has(key) && !using.get(key).just); if (used) all.push(h("text." + using.get(used[0]).kind, { x: X, y: Y - 1.1 * rem, style: "fill:var(--c);font-size:.8rem" }, cut(used[1], 20)))
+      if (files.size > few.length) all.push(hit("n" + i, `${files.size - few.length} more files`, () => show(["promise", +i]), h("text", { x: X, y: Y + 1.25 * rem + 2 * g + .25 * rem, style: "font-size:.72rem" }, `+${files.size - few.length}`)))
+    })
+    if (rest > 0) count("past", `+${rest}`, ...over(were.length), `${rest} ${were.length ? "more" : "earlier"} promises`, ["promises"])
+    {
+      const main = p && (w.standing === "handed over" || w.closed_as === "done") && w.handover.made.length > 0 && outputOf(w.handover), others_ = new Map([...mine_].filter(([k]) => !main || k !== low(main))) // the result stands on top of the others
+      const few = pick(others_, main ? small ? 9 : 11 : 12), more_ = others_.size - few.length, all_ = few.length + (more_ > 0), named = (small ? mine_.size : own) <= 5, g = (small ? .95 : 1.3) * rem, r = (small ? .26 : .34) * rem, base = v - tall * .675 - (small ? .95 : 2) * rem, by = busy ? at : here.length ? X(here.length - 1 + !!before) : x, kind = w?.closed_as === "done" ? "done" : "idle"
+      const letters = small ? 10 : 16, per = named ? 2 : 5, long_ = f => (1.5 + Math.min(letters, f.length) * (small ? .37 : .45)) * rem, wide = named ? Math.max(0, ...few.map(([, f]) => long_(f))) : g, rows = Math.ceil(all_ / per), inRow = j => Math.min(per, all_ - j * per), high = base - rows * g - (rows ? .25 * rem : 0)
+      const reach = (Y, half) => Math.sqrt(Math.max(0, R * R - (y - Y) ** 2)) - .6 * rem - half, room_ = Math.min(main ? reach(high, long_(main) / 2) : R, ...Array.from({ length: rows }, (_, j) => reach(base - j * g, inRow(j) * wide / 2))), gx = room_ > 0 ? between(by, x - room_, x + room_) : x
+      const spot_ = i => [gx + (i % per - (inRow(Math.floor(i / per)) - 1) / 2) * wide - (named ? wide / 2 - r - .3 * rem : 0), base - Math.floor(i / per) * g] // row by row upwards, each in the middle
+      const label = (X, Y, file) => h("text.name" + (small ? ".little" : ""), { x: X, y: Y + .28 * rem }, cut(file, letters))
+      few.forEach(([key, file], i) => { const [X, Y] = spot_(i); dot(key, file, id, X, Y, r, g, kind, named && label(X + r + .4 * rem, Y, file)) })
+      if (main) { const X = gx - long_(main) / 2 + r + .3 * rem; dot(low(main), main, id, X, high, r * 1.15, g, kind + ".main", label(X + r + .7 * rem, high, main), true) }
+      if (more_) { const [X, Y] = spot_(few.length); all.push(hit("files", `${more_} more files`, () => show(["promise", +id]), h("circle", { cx: X, cy: Y, r: g / 2, fill: "transparent" }), h("text", { x: X + .2 * rem, y: Y + .28 * rem, style: "font-size:.8rem" }, `+${more_}`))) }
+      const names = [...using].filter(([k, u]) => !u.just && mine_.has(k)).map(([, u]) => u.what)
+      if (!named && names.length) all.push(h("text." + [...using.values()].find(u => !u.just && mine_.has(low(u.what))).kind, { x: gx, y: base - rows * g + .15 * rem, style: "fill:var(--c);font-size:.8rem" }, cut(names.join(", "), 26)))
+      if (busy) for (const [k, u] of using) if (!u.just && placed.has(k)) { const [X, Y, g] = placed.get(k), from = v - tall * .82, r_ = Math.min(r, g * .3) + 4; all.push(h("path.thread." + u.kind, { d: `M${at} ${from}Q${at} ${Y + (from - Y) * .45} ${X} ${Y + r_}` })) }
+      all.push(dots)
+    }
 
     if (p) {
       const handed = w.standing === "handed over", done = w.closed_as === "done", end = here.length ? X(here.length - 1 + !!before) : open ? x - R * .5 : x, stop = done ? x + out - me : handed ? x + R : busy ? at : end, start = x - out + me, move = busy && !still.matches
       all.push(hit("p" + id, `${standing(p)}: ${cut(brief(p.will_be_true), 300)}`, () => show(["promise", +id]),
         path(`M${start} ${v}H${x + out - me}`, "transparent", { "stroke-width": 26 }), (open || done) && path(`M${stop} ${v}H${x + out - me}`, "#3a3a3a", { "stroke-dasharray": "2 5" }),
-        path(`M${start} ${v}H${stop}`, done ? "var(--done)" : open ? "#e5e5e5" : "#6f6f6f", { "stroke-width": 1.5, "stroke-opacity": move ? .35 : .6, class: "lit" }), move && h("path.run", { d: `M${start} ${v}H${stop}`, pathLength: 1, fill: "none", stroke: look_of(busy)[0], "stroke-width": 2, "stroke-dasharray": ".12 1.13", style: sync(2.6) }),
-        (handed || done) && [h("circle", { cx: x + R, cy: v, r: .95 * rem, fill: "#0a0a0a" }), h("path.gem", { d: GEM(x + R, v, .55 * rem), fill: done ? "var(--done)" : C })]))
+        path(`M${start} ${v}H${stop}`, done ? "var(--done)" : open ? "#e5e5e5" : "#6f6f6f", { "stroke-width": 1.5, "stroke-opacity": move ? .35 : .6, class: "lit" }), move && h("path.run", { d: `M${start} ${v}H${stop}`, pathLength: 1, fill: "none", stroke: look_of(busy)[0], "stroke-width": 2, "stroke-dasharray": ".12 1.13", style: sync(2.6) })))
       if (before) count("before", `+${before}`, X(0), v, `${before} agents before`, ["promise", +id])
       here.forEach((a, k) => {
         const on = a === busy, size = on ? tall * 1.35 : tall, cx = X(k + !!before), cy = v, e = hit("a" + a.id, `${title(a)} ${role(a)}. ${totals(a).map(e => e.getAttribute("title")).join(", ")}`, () => { show(["promise", +id]); $(`#side [data-run="${a.id}"]`)?.scrollIntoView() },
@@ -424,6 +501,12 @@ function stage() {
     const person = (X, t, on) => all.push(h("circle", { cx: X, cy: v, r: me, fill: "#0b0b0b", stroke: on ? C : "#444" }), h("circle", { cx: X, cy: v - .3 * rem, r: .28 * rem, fill: "none", stroke: "#ededed", "stroke-width": 1.4 }), h("path", { d: `M${X - .53 * rem} ${v + .6 * rem}a${.53 * rem} ${.53 * rem} 0 0 1 ${1.06 * rem} 0`, fill: "none", stroke: "#ededed", "stroke-width": 1.4 }), h("text", { x: X, y: v + me + 1.35 * rem }, t))
     person(x - out, waiting.length ? `You ask, ${waiting.length} more wait${waiting.length > 1 ? "" : "s"}` : "You ask", mine && w.standing !== "handed over"); person(x + out, "You accept", w?.standing === "handed over")
     svg.replaceChildren(...all.flat().filter(Boolean))
+    for (const e of dots) { // a new file appears, and one that moves to another group goes there
+      const k = e.dataset.key, [X, Y] = placed.get(k.slice(1)), here_ = [X - x, Y - y], was = spots.get(k), same = spots.of === name && spots.size_ === R, moved = was && Math.hypot(was.at[0] - here_[0], was.at[1] - here_[1]) > 1
+      const s = same && was && !moved ? was : { at: here_, from: same && moved ? [was.at[0] - here_[0], was.at[1] - here_[1]] : null, since: same ? now : -1e6 }; fresh_.set(k, s)
+      if (!still.matches && now - s.since < 600) e.animate(s.from ? [{ transform: `translate(${s.from[0]}px,${s.from[1]}px)` }, {}] : [{ opacity: 0 }, {}], { duration: 600, delay: s.since - now, easing: "cubic-bezier(.2,.8,.2,1)" })
+    }
+    spots = Object.assign(fresh_, { of: name, size_: R })
     const last_ = team.at(-1)?.id; if (known?.[0] === name && last_ > (known[1] || 0) && !still.matches) svg.querySelector(`[data-key="a${last_}"]`)?.animate([{ opacity: 0, transform: `translateX(${-gap / 2}px)` }, {}], { duration: 700, easing: "cubic-bezier(.2,.8,.2,1)" })
     known = [name, last_]; clock()
   } else svg.replaceChildren(...all)
@@ -504,7 +587,7 @@ function said(r) { // [what one of the two sides did, its words, more]
     case "said yes": return ["said yes to the offer"]
     case "go on": return ["said: go on"]
     case "sent back": return ["sent it back", d.words]
-    case "handed over": return ["handed over", d.words, h("div.does", {}, canopy.promises[r.promise] ? works(r.promise, d.made) : d.made.map(handle).join(", ")), d.checked && long("Checked: " + d.checked, r.id + "c", ".dim"), unseen(d) || looked(r), d.used?.length > 0 && h("p.dim", {}, "Used " + uses(d.used))]
+    case "handed over": return ["handed over", d.words, h("div.does", {}, canopy.promises[r.promise] ? works(r.promise, d) : d.made.map(handle).join(", ")), d.checked && long("Checked: " + d.checked, r.id + "c", ".dim"), unseen(d) || looked(r), d.used?.length > 0 && h("p.dim", {}, "Used " + uses(d.used))]
     case "closed": return [{ done: "accepted", "let go": "ended it", failed: "could not keep it", "answered with no": "closed it", "replaced by another promise": "replaced it" }[d.as] || "closed it"]
     case "started": return ["started the canopy"]
   }
@@ -516,7 +599,7 @@ function chronicle(rows, was, of) { // what happened, the latest first: what an 
     const [does, text, ...kids] = said(r), me = r.by !== name
     return [h("svg.side" + (r.what === "closed" && r.d.as === "done" ? ".done" : ""), { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: me ? PERSON : CANOPY })), h("b", {}, me ? `${who(r.by)} ${does}` : does && does[0].toUpperCase() + does.slice(1)), h("time", {}, clockTime(r.at)), h("div", {}, text && long(text, r.id), kids)]
   } })
-  else if (!mine.has(r.run)) { mine.add(r.run); const a = all[r.run]; items.push({ key: "a" + a.id, n: a.size + (awake(a) ? "+" : ""), at: a.at, run: a.id, draw: () => [portrait(a), h("b", {}, `${title(a)} ${role(a)}`, facts_of(a)), h("time", {}, clockTime(a.at)), h("div", {}, story(a), a.note && h("p" + (a.failed ? ".failed" : ".dim"), {}, a.note))] }) }
+  else if (!mine.has(r.run)) { mine.add(r.run); const a = all[r.run]; items.push({ key: "a" + a.id, n: a.size + (awake(a) ? "+" + JSON.stringify(goes(a) || "") : ""), at: a.at, run: a.id, draw: () => [portrait(a), h("b", {}, `${title(a)} ${role(a)}`, facts_of(a)), h("time", {}, clockTime(a.at)), h("div", {}, story(a), a.note && h("p" + (a.failed ? ".failed" : ".dim"), {}, a.note))] }) }
   const held = document.activeElement?.closest(".story button.sum") && document.activeElement.closest("li").dataset.key
   const ol = was || h("ol.story", { "data-of": of }), old = new Map([...ol.children].map(e => [e.dataset.key, e])), day = at => new Date(at * 1000).toLocaleDateString([], { dateStyle: "medium" })
   const next = items.reverse().flatMap((x, i, xs) => {
@@ -530,7 +613,7 @@ function chronicle(rows, was, of) { // what happened, the latest first: what an 
 }
 function panel(fresh) {
   if (!side) return
-  const e = $("#side"), [kind, key] = side, at = e.scrollTop, held = e.contains(document.activeElement) && document.activeElement, focus = held && held.textContent
+  const e = $("#side"), [kind, key] = side, at = e.scrollTop, down = e.querySelector(".all")?.scrollTop || 0, held = e.contains(document.activeElement) && document.activeElement, focus = held && held.textContent
   const top = t => [h("button.back", { type: "button", onclick: goBack }, sign("back"), "Back"), h("h2.off", {}, t)]
   const facts = rows => h("dl", {}, rows.filter(r => r && r[1] != null && r[1] !== "" && r[1].length !== 0).map(([t, d]) => h("div", {}, h("dt", {}, t), h("dd", {}, d))))
   const link = (t, to) => h("button.link", { type: "button", onclick: () => show(to) }, t)
@@ -546,17 +629,17 @@ function panel(fresh) {
   else if (kind === "resources") {
     const all = Object.values(canopy.resources), money = canopy.resources[INTELLIGENCE], made = all.filter(r => r.worked_out.made_by).reverse(), can = all.filter(r => r !== money && !r.worked_out.made_by)
     const row = r => { const n = handle(r.what_it_is), says = more(r.what_it_is); return h("li", {}, h("button.thing", { type: "button", onclick: () => show(["resource", n]) }, sign(n, r), h("b", {}, n), r.how_much != null && h("span.much", {}, `${amount(n, r.how_much - r.worked_out.used)} left`), says && h("small", {}, says), r.worked_out.changed && h("small", {}, "Changed since you accepted it")),
-      (r.worked_out.file || r.worked_out.changed) && h("a.open", { href: r.worked_out.file ? fileURL(n) : keptURL(r.worked_out.kept, n), target: "_blank", rel: "noopener", "aria-label": `Open ${n}`, title: "Open" }, sign("open"))) }
+      (r.worked_out.file || r.worked_out.changed) && r.worked_out.file ? fileLink(n, "open", { "aria-label": `Open ${n}`, title: "Open" }, sign("open")) : h("a.open", { href: keptURL(r.worked_out.kept, n), target: "_blank", rel: "noopener", "aria-label": `Open ${n}`, title: "Open what you accepted" }, sign("open"))) }
     kids = [top("Resources"), money && purse(money), can.length && [h("h3", {}, "It can use"), h("ul", {}, can.map(row))], made.length && [h("h3", {}, "It made"), h("ul", {}, made.map(row))], further("resources"),
       h("button.add", { type: "button", onclick: () => openGive({ resource: "" }) }, sign("add"), "Give it something else")]
   }
   else if (kind === "promise" && !canopy.promises[key]) kids = [top("Promise"), h("p.dim", {}, "This one is older than what is shown here."), further("promises")]
   else if (kind === "promise") {
-    const p = canopy.promises[key], [head, ...rest] = p.will_be_true.split("\n"), w = p.worked_out, a = w.answer, d = w.handover, asked = record.find(r => r.id === key)?.words.replace(/^Asked[^:]*: /, ""), next = Object.entries(canopy.promises).find(([, q]) => q.worked_out.replaces === key)
+    const p = canopy.promises[key], [head, ...rest] = p.will_be_true.split("\n"), w = p.worked_out, a = w.answer, d = w.handover, far = w.standing !== "handed over" && w.closed_as !== "done" && [...filesOf(key).values()], asked = record.find(r => r.id === key)?.words.replace(/^Asked[^:]*: /, ""), next = Object.entries(canopy.promises).find(([, q]) => q.worked_out.replaces === key)
     kids = [top("Promise"), h("div.who", {}, mark(p), h("h2.words", {}, head)), rest.length && h("p.words.soft", {}, rest.join("\n").trim()), h("div.life", {}, life(key, p)), facts([
       ["Asked", asked && p.will_be_true.startsWith(asked) ? null : asked], next && ["It was changed to", link(cut(brief(next[1].will_be_true), 160), ["promise", +next[0]])], ["Who to whom", `${p.from} to ${p.to === ME ? "you" : p.to}`],
       a && [asks(p) ? "It asks" : "Answer", a.words], a?.answer === "part" && a.will_be_true !== p.will_be_true && ["Offers", a.will_be_true], a?.needs?.length && !asks(p) && ["Needs", uses(a.needs)],
-      d && ["Handed over", d.words], d && ["Made", works(key, d.made)], d && ["Checked", [d.checked, unseen(d)].filter(Boolean)]]),
+      d && ["Handed over", d.words], far ? far.length > 0 && ["Files so far", h("div.does.all", {}, far.map(f => fileLink(f, "file", {}, h("span", {}, f))))] : d && ["Made", h("div.does.all", {}, works(key, d))], d && ["Checked", [d.checked, unseen(d)].filter(Boolean)]]),
       buttons(key, p), h("p.dim", { style: "margin:1.6rem 0 .6rem" }, "What happened"), chronicle(record.filter(r => r.promise === key), e.querySelector(`ol[data-of="p${key}"]`), "p" + key), asked == null && further("record")]
   } else {
     const r = canopy.resources[key], l = r?.worked_out, by = l?.made_by && canopy.promises[l.made_by]
@@ -564,9 +647,9 @@ function panel(fresh) {
       ["What it is", more(r.what_it_is)], ["Belongs to", r.owner], ["When it is used, it", USE[r.use_counts]],
       r.how_much != null && key !== INTELLIGENCE && ["How much", `${amount(key, r.how_much)} given, ${amount(key, l.used)} used, ${amount(key, l.held)} held, ${amount(key, Math.max(0, l.free))} free`],
       l.made_by && ["Made for", link(by ? cut(brief(by.will_be_true), 160) : "an older promise", ["promise", +l.made_by])], l.changed && ["Since you accepted it", l.file ? "It was changed. What you accepted is kept." : "It was taken away. What you accepted is kept."]]),
-      h("div.row", {}, l.file && h("a.main", { href: fileURL(key), target: "_blank", rel: "noopener" }, sign("open"), l.changed ? "Open as it is now" : "Open"), l.changed && h("a", { href: keptURL(l.kept, key), target: "_blank", rel: "noopener" }, sign("open"), "Open what you accepted"), r.how_much != null && key !== INTELLIGENCE && h("button", { type: "button", onclick: () => openGive({ resource: r.what_it_is, use_counts: r.use_counts }) }, "Give more"))]
+      h("div.row", {}, l.file && fileLink(key, "main", {}, sign("open"), l.changed ? "Open as it is now" : "Open"), l.changed && h("a", { href: keptURL(l.kept, key), target: "_blank", rel: "noopener" }, sign("open"), "Open what you accepted"), r.how_much != null && key !== INTELLIGENCE && h("button", { type: "button", onclick: () => openGive({ resource: r.what_it_is, use_counts: r.use_counts }) }, "Give more"))]
   }
-  e.replaceChildren(...kids.flat(Infinity).filter(Boolean)); fit(e); e.scrollTop = fresh ? 0 : at
+  e.replaceChildren(...kids.flat(Infinity).filter(Boolean)); fit(e); e.scrollTop = fresh ? 0 : at; if (!fresh && down) e.querySelector(".all")?.scrollTo(0, down)
   if (focus && !fresh) ([...e.querySelectorAll("button, a")].find(b => held.dataset.of ? b.dataset.of === held.dataset.of : b.textContent === focus) || e).focus({ preventScroll: true })
 }
 
@@ -721,5 +804,5 @@ addEventListener("resize", () => { stage(); fit($("#side")) })
   fold(); await choose(wanted || first || null)
   setInterval(() => lookAtAll().catch(() => {}), 2000)
   setInterval(clock, 1000)
-  for (;;) { await new Promise(r => setTimeout(r, 1000)); await look().catch(console.error) }
+  for (;;) { await new Promise(r => setTimeout(r, canopy && current()[1]?.worked_out.awake ? 400 : 1000)); await look().catch(console.error) }
 })()
