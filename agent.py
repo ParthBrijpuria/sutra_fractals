@@ -4,6 +4,7 @@ An agent remembers nothing between two runs. It reads what the canopy holds, say
 """
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -126,21 +127,29 @@ def command(to, resources, limit):
             "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
 
 
-def run(prompt, to, tools, folder, limit, step, started, check):
+def run(prompt, to, tools, folder, limit, step, started, check, now):
     """One run. Gives back what the agent said, what it used, and what went wrong.
-    `check` gets what it says at the end; if it gives back words, the same run goes on with them."""
+    `check` gets what it says at the end; if it gives back words, the same run goes on with them.
+    `now` gets the calls that go on, each time something about them changes."""
     process = subprocess.Popen(command(to, tools, limit), cwd=folder, env=environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     started(process.kill)
     try:
-        return listen(process, prompt, folder, step, check)
+        return listen(process, prompt, folder, step, check, now)
     finally:
         process.kill()  # does nothing when it ended by itself
 
 
-def listen(process, prompt, folder, step, check):
+def listen(process, prompt, folder, step, check, now):
     did, waits, paid, begun, end, reply, noise = [], {}, None, 0, None, None, ""
+    calls, over, half = {}, set(), None  # by their id: what goes on, and what has ended; and the one that is still being written
+
+    def show():  # a call that has ended stays until its step is written down, so that it is always in one of the two
+        for i in [i for i in over if not any(calls[i] is x for x in did)]:
+            del calls[i]
+            over.discard(i)
+        now([x | ({"done": True} if i in over else {}) for i, x in calls.items()])
 
     def say(words):
         try:
@@ -154,6 +163,7 @@ def listen(process, prompt, folder, step, check):
         if paid is not None and not waits:
             step(did, paid + WEB_CALL * sum(x["web"] for x in did))
             did, paid = [], None
+            show()
 
     say(prompt)
     for line in process.stdout:
@@ -166,17 +176,34 @@ def listen(process, prompt, folder, step, check):
             for c in said["message"]["content"]:
                 if c["type"] == "tool_use" and c["name"] in KINDS:
                     did.append(describe(c, folder))
+                    calls[c["id"]] = did[-1]
                     if not did[-1]["web"]:  # the web can take long, and whether it answered decides nothing
                         waits[c["id"]] = did[-1]
+                    show()
         elif said["type"] == "user":
             for c in said["message"]["content"]:
                 if isinstance(c, dict) and c.get("tool_use_id") in waits:
                     about = waits.pop(c["tool_use_id"])
                     if c.get("is_error"):
                         about["failed"] = True
+                if isinstance(c, dict) and c.get("tool_use_id") in calls:
+                    over.add(c["tool_use_id"])
+            show()
             write_down()
         elif said["type"] == "stream_event" and said["event"]["type"] == "message_start":
             begun = cost(said["event"]["message"]["usage"])
+            calls.clear()  # of a message that broke off
+            over.clear()
+            show()
+        elif said["type"] == "stream_event" and said["event"]["type"] == "content_block_start":
+            block = said["event"]["content_block"]
+            half = [block["id"], block["name"], ""] if KINDS.get(block.get("name"), "-")[0] in ("writes", "changes") else None
+        elif said["type"] == "stream_event" and said["event"]["type"] == "content_block_delta" and half:
+            half[2] += said["event"]["delta"].get("partial_json", "")
+            found = re.search(r'"file_path"\s*:\s*("(?:[^"\\]|\\.)*")', half[2])
+            if found:  # the name comes long before the whole text
+                calls[half[0]], half = describe({"name": half[1], "input": {"file_path": json.loads(found[1])}}, folder), None
+                show()
         elif said["type"] == "stream_event" and said["event"]["type"] == "message_delta":
             paid, begun = cost(said["event"]["usage"]), 0
             write_down()
@@ -252,7 +279,7 @@ def die_together():
     k.CreateJobObjectW.restype = k.GetCurrentProcess.restype = ctypes.c_void_p
     job = ctypes.c_void_p(k.CreateJobObjectW(None, None))
     limits = bytearray(144)  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION on 64 bit, with LimitFlags at 16
-    struct.pack_into("I", limits, 16, 0x2000)  # KILL_ON_JOB_CLOSE
+    struct.pack_into("I", limits, 16, 0x2000 | 0x800)  # KILL_ON_JOB_CLOSE, BREAKAWAY_OK: what the person opened stays open
     ok = k.SetInformationJobObject(job, 9, (ctypes.c_char * 144).from_buffer(limits), 144)
     if not ok or not k.AssignProcessToJobObject(job, ctypes.c_void_p(k.GetCurrentProcess())):
         raise ctypes.WinError(ctypes.get_last_error())

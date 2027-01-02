@@ -2,6 +2,9 @@
 import argparse
 import json
 import mimetypes
+import os
+import subprocess
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -13,7 +16,30 @@ from look import inside
 HERE = Path(__file__).resolve().parent
 KINDS = mimetypes.MimeTypes()  # the built-in list, not what this computer has registered
 KINDS.add_type("font/woff2", ".woff2")
+# kinds that their app only shows. Everything else goes to an editor: the app of .js or .py would run what an agent wrote
+SHOWN = set(".html .htm .svg .png .jpg .jpeg .gif .webp .bmp .pdf .txt .csv .docx .xlsx .pptx .mp3 .wav .ogg .m4a .mp4 .webm .mov".split())
 CONSTRAINTS = [["Promises at work at the same time", 1], ["Failures in a row, then it waits for you", TRIES], ["Least intelligence to start an agent, in US dollars", SMALLEST]]
+
+
+def open_here(path):
+    """Opens a file in an app of this computer, and says where. An agent made the file, so nothing may run it."""
+    shown = path.suffix.lower() in SHOWN
+    places = ("LOCALAPPDATA", "Programs/Microsoft VS Code/Code.exe"), ("PROGRAMFILES", "Microsoft VS Code/Code.exe")
+    editor = next((p for p in (Path(os.environ[place], code) for place, code in places if place in os.environ) if p.exists()), None)
+    if sys.platform != "win32" or not shown and (not editor or path.suffix.lower() == ".code-workspace"):  # a workspace can start programs
+        return "browser"
+    # with this variable, VS Code would run a .js file instead of showing it
+    env = {k: v for k, v in os.environ.items() if k.upper() != "ELECTRON_RUN_AS_NODE"}
+    how = {"env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
+           "creationflags": subprocess.CREATE_BREAKAWAY_FROM_JOB | subprocess.CREATE_NO_WINDOW}  # out of the job: it stays open when this program stops
+    try:
+        if shown:  # through a program of its own, because os.startfile can't leave the job
+            subprocess.run([sys.executable, "-I", "-c", "import os, sys; os.startfile(sys.argv[1])", str(path)], check=True, timeout=20, **how)
+        else:
+            subprocess.Popen([str(editor), str(path)], **how)
+    except (OSError, subprocess.SubprocessError):
+        raise Refused(f"{path.name} could not be opened on this computer.") from None
+    return "app" if shown else "editor"
 
 
 def entry(canopy, i, at, by, what, d):
@@ -59,6 +85,8 @@ class Door(BaseHTTPRequestHandler):
         # a page from elsewhere can't send this header, so no website and no page made by an agent can use the door
         if not self.headers.get("X-Door"):
             return self.send_json(403, {"refused": "The door is only for the screen."})
+        if self.path == "/open":
+            return self.answer(lambda: self.send_json(200, {"opened": self.open(**json.loads(body))}))
         knock = {"/start": self.canopies.start, "/give": self.canopies.give, "/ask": self.canopies.ask, "/reply": self.canopies.reply}.get(self.path)
         if not knock:
             return self.send_json(404, {"refused": "There is nothing here."})
@@ -86,8 +114,9 @@ class Door(BaseHTTPRequestHandler):
         """The canopy as it is, without what is long over: a canopy that lives long is as quick to open as a young one."""
         with self.canopies.lock:
             canopy, last = self.canopies.look(name), self.canopies.known[name][0]
+            now = self.canopies.now.get(name, [])
             if last <= since:
-                return self.send_json(200, None)
+                return self.send_json(200, {"last": last, "now": now})
             closed = [(i, p["worked_out"]["closed_as"] == "replaced by another promise") for i, p in canopy["promises"].items() if p["worked_out"]["standing"] == "closed"]
             over = [i for i, replaced in closed if not replaced][:-most] + [i for i, replaced in closed if replaced][:-most]
             made = [n for n, r in canopy["resources"].items() if r["worked_out"]["made_by"]][:-most]
@@ -97,14 +126,14 @@ class Door(BaseHTTPRequestHandler):
             rows = rows[1 if more["record"] else 0:]
             if more["record"]:  # no run of an agent is cut, and the present work is always there in full
                 rows = self.canopies.rows(name, min(entry(canopy, *r)["run"] or r[0] for r in rows) - 1)
-                now = {i for i, p in canopy["promises"].items() if p["worked_out"]["standing"] != "closed"} or {*[*canopy["promises"]][-1:]}
-                rows = [r for r in self.canopies.rows(name, min(now, default=last) - 1) if r[0] < rows[0][0] and (r[0] in now or r[4].get("promise") in now)] + rows
+                present = {i for i, p in canopy["promises"].items() if p["worked_out"]["standing"] != "closed"} or {*[*canopy["promises"]][-1:]}
+                rows = [r for r in self.canopies.rows(name, min(present, default=last) - 1) if r[0] < rows[0][0] and (r[0] in present or r[4].get("promise") in present)] + rows
             data = json.dumps({
                 "canopy": {**canopy, "promises": {i: p for i, p in canopy["promises"].items() if i not in left_out[0]},
                            "resources": {n: {**r, "worked_out": {**r["worked_out"], "file": bool(self.canopies.file(canopy, n)), "changed": self.canopies.changed_since(canopy, n)}}
                                          for n, r in canopy["resources"].items() if n not in left_out[1]},
                            "worked_out": {**canopy["worked_out"], "folder": str(self.canopies.files_of(canopy)), "constraints": CONSTRAINTS}},
-                "last": last, "more": more, "record": [entry(canopy, *row) for row in rows]})
+                "last": last, "now": now, "more": more, "record": [entry(canopy, *row) for row in rows]})
         self.send(200, data.encode(), "application/json")
 
     def send_screen(self, file):
@@ -113,6 +142,15 @@ class Door(BaseHTTPRequestHandler):
             return self.send_json(404, {"refused": "There is no such file."})
         kind = KINDS.guess_type(path.name)[0] or "application/octet-stream"
         self.send(200, path.read_bytes(), kind + ("; charset=utf-8" if kind.startswith("text/") else ""))
+
+    def open(self, name, file):
+        canopy = self.canopies.look(name)
+        path = self.canopies.file(canopy, file)
+        if not path:
+            raise Refused(f"There is no file {file} any more.")
+        if path.relative_to(self.canopies.files_of(canopy).resolve()).parts[0].lower() == agent.KEPT:
+            return "browser"  # an app could change what was accepted
+        return open_here(path)
 
     def send_file(self, name, file):
         path = self.canopies.file(self.canopies.look(name), file)

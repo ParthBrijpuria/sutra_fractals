@@ -339,6 +339,7 @@ class Canopies:
         self.lock = threading.RLock()
         self.room = threading.Semaphore(AGENTS)
         self.agents = {}  # canopy that is awake: how to stop its agent, once that is known
+        self.now = {}  # canopy that is awake: what its agent does at this moment. Only what is over stands in the record
         self.db = sqlite3.connect(self.folder / "record.db", check_same_thread=False, isolation_level=None)
         # one program at a time: a second one on the same folder gets "database is locked"
         self.db.executescript("""
@@ -573,16 +574,18 @@ class Canopies:
                         prompt = agent.prompt(canopy, promise, to, limit, self.shelf(canopy, promise), earlier(canopy, promise), self.told(name, canopy, promise))
                         tools, folder = list(canopy["resources"]), self.files_of(canopy)
                         self.agents[name] = None
-                        self.add(name, name, "woke", promise=promise, to=to, limit=limit)
+                        woke = self.add(name, name, "woke", promise=promise, to=to, limit=limit)
                     try:
                         self.write_record(name, folder / RECORD)
                         done = self.run(prompt=prompt, to=to, tools=tools, folder=folder, limit=limit,
                                         step=lambda did, used: self.step(name, promise, did, used),
                                         started=lambda stop: self.started(name, promise, stop),
-                                        check=lambda reply, used: self.remind(name, promise, to, limit - used, reply))
+                                        check=lambda reply, used: self.remind(name, promise, to, limit - used, reply),
+                                        now=lambda calls: self.now.update({name: [{"run": woke, **x} for x in calls]}))
                     except Exception as e:  # whatever breaks in a run has to show in the record
                         done = {"reply": None, "used": None, "error": f"{type(e).__name__}: {e}"}
                     with self.lock:
+                        self.now.pop(name, None)
                         try:
                             self.take(name, promise, to, limit, done)
                         except Exception as e:  # without this entry the canopy would look awake for ever

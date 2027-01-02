@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -38,7 +39,7 @@ class StandIn:
     def __init__(self, *replies, cost=0.1):
         self.replies, self.cost, self.prompts = list(replies), cost, []
 
-    def __call__(self, prompt, to, tools, folder, limit, step, started, check):
+    def __call__(self, prompt, to, tools, folder, limit, step, started, check, now):
         self.prompts.append(prompt)
         started(lambda: None)
         reply = self.replies.pop(0) if self.replies else (YES if to == "answer" else DONE)
@@ -46,6 +47,7 @@ class StandIn:
             reply = reply(folder)
         if to == "work":
             (folder / "result.txt").write_text("text")
+        now([did("reads", "notes.md")])
         step([], self.cost / 2)
         return {"reply": reply, "used": self.cost, "error": None if reply else "broken"}
 
@@ -88,6 +90,7 @@ class Life(Case):
         c = self.open()
         i, p = self.ask(c)
         self.assertEqual((p["worked_out"]["standing"], p["worked_out"]["turn"]), ("handed over", "to"))
+        self.assertEqual(c.now, {})  # nobody is awake, so nothing goes on
         self.assertAlmostEqual(self.free(c), 5 - 0.1 - 1)  # answering, and what the promise still rests on
         c.reply("Person", "Research", i, "send back", "Too short.")
         self.assertEqual(self.settled(c)["promises"][i]["worked_out"]["standing"], "handed over")
@@ -232,9 +235,9 @@ class Change(Case):
         self.changed(c, i)
 
     def test_while_it_answers_and_while_it_works(self):
-        def run(prompt, to, tools, folder, limit, step, started, check):
+        def run(prompt, to, tools, folder, limit, step, started, check, now):
             if to != at or "Before, it was" in prompt:
-                return self.agent(prompt, to, tools, folder, limit, step, started, check)
+                return self.agent(prompt, to, tools, folder, limit, step, started, check, now)
             started(stopped.set)
             step([did("writes", "half.txt")], 0.25)
             (folder / "half.txt").write_text("half")
@@ -464,9 +467,9 @@ class Agent(unittest.TestCase):
     def listen(self, *lines, check=lambda reply, used: None):
         class Process:
             stdin, stdout, wait = io.StringIO(), map(json.dumps, lines), lambda self: 0
-        steps, process = [], Process()
+        steps, process, self.now = [], Process(), []
         process.stdin.close = lambda: None
-        done = agent.listen(process, "Work.", Path("x"), lambda did, used: steps.append((did, used)), check)
+        done = agent.listen(process, "Work.", Path("x"), lambda did, used: steps.append((did, used)), check, lambda calls: self.now.append((calls, len(steps))))
         return done, steps, [json.loads(line)["message"]["content"] for line in process.stdin.getvalue().splitlines()]
 
     def test_a_reminder_goes_into_the_same_run(self):
@@ -486,6 +489,82 @@ class Agent(unittest.TestCase):
         self.assertEqual(done, {"reply": "first", "used": 0.3, "error": "Its limit was reached.", "limit": True})
         done, steps, _ = self.listen(end("first", 0.1), *call("phone")[:2], check=remind)
         self.assertEqual((done["reply"], done["used"], len(steps)), ("first", None, 1))
+
+
+    def test_what_goes_on_is_told_while_it_goes_on(self):
+        event = lambda kind, **more: {"type": "stream_event", "event": {"type": kind, **more}}
+        def write(n, file, *rest):
+            return [event("content_block_start", content_block={"type": "tool_use", "id": n, "name": "Write"}),
+                    *(event("content_block_delta", delta={"type": "input_json_delta", "partial_json": x}) for x in ('{"file_', f'path": "{file[:2]}', f'{file[2:]}", "content": "x')),
+                    {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": n, "name": "Write", "input": {"file_path": file}}]}}]
+        ends = lambda n, wrong=False: {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": n, "is_error": wrong}]}}
+        paid = event("message_delta", usage={"output_tokens": 1000})
+        search = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "s", "name": "WebSearch", "input": {"query": "tea"}}]}}
+        begins = event("message_start", message={"usage": {}})
+        _, steps, _ = self.listen(begins, *write("1", "a.html"), ends("1"), *write("2", "b.js"), ends("2", True), paid, begins, search, paid, ends("s"))
+        a, b, tea = did("writes", "a.html"), did("writes", "b.js"), did("searches", "tea", web=True)
+        told = [x for n, x in enumerate(self.now) if not n or x != self.now[n - 1]]
+        self.assertEqual(told, [([], 0), ([a], 0), ([a | {"done": True}], 0), ([a | {"done": True}, b], 0), ([a | {"done": True}, b | {"failed": True, "done": True}], 0), ([], 1),
+                                ([tea], 1), ([tea], 2), ([], 2)])  # the second number: how many steps are written down by then
+        self.assertEqual([x for x, _ in steps], [[a, b | {"failed": True}], [tea]])
+
+
+@unittest.skipUnless(sys.platform == "win32", "only Windows opens files so far")
+class Open(Case):
+    """Opening a file never runs it. No window is opened here."""
+    def opens(self, file, environ={}):
+        self.c = getattr(self, "c", None) or self.open()
+        folder = self.c.files_of(self.c.look("Research"))
+        (folder / file).parent.mkdir(parents=True, exist_ok=True)
+        (folder / file).write_text("x")
+        code = Path(self.tmp.name, "Programs/Microsoft VS Code/Code.exe")
+        code.parent.mkdir(parents=True, exist_ok=True)
+        code.write_text("")
+        door = object.__new__(server.Door)
+        door.canopies = self.c
+        with patch.dict("os.environ", {"LOCALAPPDATA": self.tmp.name, "PROGRAMFILES": "-", **environ}), patch("server.subprocess.run") as app, patch("server.subprocess.Popen") as editor:
+            said = door.open("Research", file)
+        calls = app.call_args_list + editor.call_args_list
+        self.assertEqual(len(calls), said != "browser")
+        for how in calls:
+            self.assertFalse(how.kwargs.get("shell"))
+            self.assertEqual(how.args[0][-1], str(folder.resolve() / file))  # the name is one argument, whatever is in it
+            self.assertNotIn("ELECTRON_RUN_AS_NODE", how.kwargs["env"])
+        return said
+
+    def test_only_what_is_shown_goes_to_its_app(self):
+        for file in ("a.html", "a & b.html", "50% 'x' ^ (1).SVG", "sub/a.csv"):
+            self.assertEqual(self.opens(file), "app", file)
+        for file in ("a.js", "a.py", "a.bat", "a.cmd", "a.ps1", "a.sh", "a.vbs", "a.hta", "a.lnk", "a.url", "a.exe", "a.xlsm", "a.reg", "a.html.js", "a & calc.js", "none", "a.md", "a.css"):
+            self.assertEqual(self.opens(file, {"ELECTRON_RUN_AS_NODE": "1"}), "editor", file)
+        for file in ("kept/1/a.html", "a.code-workspace"):
+            self.assertEqual(self.opens(file), "browser", file)
+        with patch("pathlib.Path.exists", lambda path: False):
+            self.assertEqual(server.open_here(Path("a.js")), "browser")
+
+    def test_only_the_screen_and_only_this_canopy(self):
+        c = self.open()
+        Path(self.tmp.name, "secret.txt").write_text("x")
+        server.Door.canopies = c
+        s = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Door)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        self.addCleanup(s.server_close)
+        self.addCleanup(s.shutdown)
+        with patch("server.open_here") as opened:
+            for file, headers, status in (("../secret.txt", {"X-Door": "1"}, 409), ("no.html", {"X-Door": "1"}, 409), (str(Path(self.tmp.name, "secret.txt")), {"X-Door": "1"}, 409), ("a.html", {}, 403)):
+                with self.assertRaises(urllib.error.HTTPError) as said:
+                    urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{s.server_port}/open", json.dumps({"name": "Research", "file": file}).encode(), headers))
+                self.assertEqual(said.exception.code, status)
+                self.assertTrue(json.loads(said.exception.read())["refused"])
+        opened.assert_not_called()
+
+    def test_what_was_opened_outlives_the_program_and_an_agent_does_not(self):
+        late = "import sys, time; time.sleep(1); open(sys.argv[1], 'w')"
+        for free in (True, False):
+            subprocess.run([sys.executable, "-c", f"import agent, subprocess, sys; agent.die_together(); subprocess.Popen([sys.executable, '-c', {late!r}, sys.argv[1]], creationflags={free} * subprocess.CREATE_BREAKAWAY_FROM_JOB)",
+                            str(Path(self.tmp.name, str(free)))], cwd=Path(__file__).parent, check=True)
+        time.sleep(3)
+        self.assertEqual([Path(self.tmp.name, str(free)).exists() for free in (True, False)], [True, False])
 
 
 class Look(unittest.TestCase):
@@ -724,7 +803,7 @@ class Record(Case):
         says = {"answer": [YES, YES, YES, None, {**YES, "answer": "part", "will_be_true": "Less."}, more, {**YES, "answer": "no"}],
                 "work": [DONE, DONE, DONE, None, {**DONE, "answer": "more", "needs": more["needs"]}, {**DONE, "answer": "no"}]}
 
-        def run(prompt, to, tools, folder, limit, step, started, check):
+        def run(prompt, to, tools, folder, limit, step, started, check, now):
             started(lambda: None)
             step([did("reads", "something")], 0.01)
             (folder / "result.txt").write_text("text")
@@ -837,7 +916,8 @@ class Door(Case):
         self.assertEqual([p["worked_out"]["number"] for p in got["canopy"]["promises"].values()], [4, 5, 6])
         self.assertEqual(got["more"], {"promises": True, "resources": False, "record": True})
         self.assertEqual((len(got["record"]), got["record"][-1]["id"]), (20, got["last"]))
-        self.assertIsNone(self.get(c, f"/canopy?name=Research&since={got['last']}"))
+        c.now["Research"] = [{"run": 7, **did("writes", "a.html")}]
+        self.assertEqual(self.get(c, f"/canopy?name=Research&since={got['last']}"), {"last": got["last"], "now": c.now.pop("Research")})
         self.assertFalse(got["canopy"]["resources"]["result.txt"]["worked_out"]["changed"])
         (c.files_of(c.look("Research")) / "result.txt").write_text("another")
         for n in range(4):
