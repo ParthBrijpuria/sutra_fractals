@@ -174,8 +174,9 @@ const quoted = p => `“${cut(brief(p.will_be_true), 70)}”`
 const toReply = (id, quiet) => setMode({ of: id, verb: "Reply", label: "Your reply to the question", hint: "Your reply", send: t => reply(+id, "tell", t), fits: asks }, quiet)
 const buttons = (id, p) => { const a = actions(id, p); return a.length ? h("div.row", {}, a.map(([t, f, main]) => h(main ? "button.main" : t === "End it" ? "button.quiet" : "button", { type: "button", onclick: async e => { e.target.disabled = true; await f(); e.target.disabled = false; if (canopy) draw() } }, t))) : null }
 const keptURL = (id, file) => fileURL(`kept/${id}/${file}`) // as it was accepted, whatever happened to the file later
-function outputOf({ made, words = "" }) { // shortcut: the handover doesn't say which file is the result; take the page its words name first, else index.html, else the first. Read it from there once it does
-  const files = made.map(handle), pages = files.filter(f => /\.html?$/i.test(f)), all = pages.length ? pages : files, at = f => low(words).indexOf(low(f))
+function outputOf({ made, words = "", open_first }) { // the agent names it, or says with null that there is none; older handovers don't, so there it is a guess: the page its words name first, else index.html, else the first
+  const files = made.map(handle); if (open_first !== undefined) return files.find(f => f === open_first)
+  const pages = files.filter(f => /\.html?$/i.test(f)), all = pages.length ? pages : files, at = f => low(words).indexOf(low(f))
   return all.filter(f => at(f) >= 0).sort((a, b) => at(a) - at(b))[0] || all.find(f => low(f) === "index.html") || all[0]
 }
 function works(id, hand) { // the result as a button, then the other files
