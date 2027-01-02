@@ -8,11 +8,11 @@ let mode = null      // where typed words go: null is a new ask, else a promise:
 let deep = 10        // so many closed promises and made resources are here, and ten times as many entries
 let older = {}       // of what there is more: {promises, resources, record}
 let side = null      // what the panel shows: ["overview"], ["record"], ["promises"], ["resources"], ["promise", id] or ["resource", name]
-let from = null      // where the agent stood, so that it can walk
+let known = null     // the agents that were on the field already: a new one comes in
 
 /* ---------- small tools ---------- */
 // h("p.class", {attributes}, ...children): text is always text, never HTML
-const SVG = ["g", "circle", "path", "text", "svg"]
+const SVG = ["g", "circle", "path", "text", "tspan", "svg"]
 function h(tag, attrs = {}, ...kids) {
   const [t, ...cls] = tag.split("."), e = SVG.includes(t) ? document.createElementNS("http://www.w3.org/2000/svg", t) : document.createElement(t)
   if (cls.length) e.setAttribute("class", cls.join(" "))
@@ -28,7 +28,7 @@ const uses = xs => xs.map(x => x.how_much ? `${x.resource} (${amount(x.resource,
 const brief = s => { const [head, ...rest] = s.split("\n"); return head.trimEnd() + (rest.some(l => l.trim()) ? " …" : "") } // a title: the first line
 const who = by => by === ME ? "You" : by
 const cut = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s
-// a new agent comes for every promise, so every promise has its own figure; the first one depends on the canopy
+// a figure is an agent, and nothing else: one run, from waking to sleeping. Agents that follow each other look different
 const point = (r, i, n) => { const a = i / n * 2 * Math.PI; return [24 + r * Math.sin(a), 24 - r * Math.cos(a)] }
 const polygon = (n, r) => "M" + Array.from({ length: n }, (_, i) => point(r, i, n).join(" ")).join("L") + "Z"
 const petals = (n, far, r) => Array.from({ length: n }, (_, i) => { const [x, y] = point(far, i + .5, n); return `M${x - r} ${y}a${r} ${r} 0 1 1 ${2 * r} 0a${r} ${r} 0 1 1 ${-2 * r} 0` }).join("")
@@ -36,14 +36,23 @@ const FIGURES = [ // [colour, outline in a box of 48, how far down the eyes are,
   ["#ff4d8d", "M0 24a24 24 0 1 1 48 0a24 24 0 1 1-48 0"], ["#a66bff", "M14 8Q24-5 34 8Q43 20 47 33Q51 47 34 47H14Q-3 47 1 33Q5 20 14 8Z", 4], ["#5a90ff", "M24 0C44 0 48 4 48 24S44 48 24 48S0 44 0 24S4 0 24 0Z"],
   ["#1fd8e8", "M24 4C38-7 55 10 44 24C55 38 38 55 24 44C10 55-7 38 4 24C-7 10 10-7 24 4Z"], ["#d4f03c", "M17 7H31A17 17 0 0 1 31 41H17A17 17 0 0 1 17 7Z"], ["#ffffff", "M0 33V26C0 12 10 2 24 2S48 12 48 26V33Q48 45 36 45H12Q0 45 0 33Z", 1],
   ["#ff9a4d", polygon(6, 15.5), 0, 18], ["#ffd84d", petals(6, 14.8, 10) + polygon(6, 17)], ["#7cc9ff", "M24 3C36 14 43 24 43 31.7A19 14 0 0 1 5 31.7C5 24 12 14 24 3Z", 6, 5], ["#ff7466", "M5 36V31a19 19 0 0 1 38 0V36Z", 6, 10], ["#f08bff", polygon(4, 17), 0, 18], ["#c3b5fd", "M7 5L19 12H29L41 5V30A17 13 0 0 1 7 30Z", 2, 10]]
-const agentOf = p => FIGURES[([...p.from].reduce((sum, c) => (sum * 31 + c.codePointAt(0)) >>> 0, 7) + p.worked_out.number) % FIGURES.length]
-function figure(p, does, more = {}) { // does: "types", "reads", "waits", "sleeps" or "" (looks at you)
-  const [fill, d, low = 0, edge = 0] = agentOf(p)
-  const eye = side => h("g", { transform: `translate(${side * 8} 0)` }, h("g.eye" + (side < 0 ? ".l" : ".r"), more, does === "waits" ? h("circle", { r: 3.6, fill: "#0a0a0a" }) : h("path", { d: does === "sleeps" ? "M-4 1H4" : "M0-4.8V4.8", stroke: "#0a0a0a", "stroke-width": does === "sleeps" ? 3.6 : 5.25, "stroke-linecap": "round" })))
-  return h("g.agent" + (does && "." + does), {}, h("path.body", { d, fill, stroke: fill, "stroke-width": edge, "stroke-linejoin": "round" }), h("g", { transform: `translate(24 ${24 + low})` }, h("g.look", more, eye(-1), eye(1))))
+const seed = s => [...s].reduce((sum, c) => (sum * 31 + c.codePointAt(0)) >>> 0, 7)
+const nth = a => 1 + (canopy.promises[a.promise]?.worked_out.way.filter(x => x.what === "woke").findIndex(x => x.id === a.id) ?? -1) // of its promise, 0: not known
+function look_of(a) { // the same wherever this agent is shown
+  return FIGURES[(seed(name) + (canopy.promises[a.promise]?.worked_out.number || a.id) * 5 + nth(a)) % FIGURES.length]
 }
-const doing = p => !isOpen(p) ? "sleeps" : needsMe(p) ? "waits" : ({ answer: "reads", work: "types" })[p.worked_out.awake?.to] || ""
-const icon = p => h("svg", { viewBox: "0 0 48 48", "aria-hidden": "true" }, figure(p, doing(p)))
+function figure(a, more = {}) {
+  const [fill, d, low = 0, edge = 0] = look_of(a), does = !awake(a) ? "sleeps" : a.to === "work" ? "types" : "reads"
+  const eye = side => h("g", { transform: `translate(${side * 8} 0)` }, h("g.eye" + (side < 0 ? ".l" : ".r"), more, h("path", { d: does === "sleeps" ? "M-4 1H4" : "M0-4.8V4.8", stroke: "#0a0a0a", "stroke-width": does === "sleeps" ? 3.6 : 5.25, "stroke-linecap": "round" })))
+  return h("g.agent." + does, {}, h("path.body", { d, fill, stroke: fill, "stroke-width": edge, "stroke-linejoin": "round" }), h("g", { transform: `translate(24 ${24 + low})` }, h("g.look", more, eye(-1), eye(1))))
+}
+const portrait = a => h("svg", { viewBox: "0 0 48 48", "aria-hidden": "true" }, figure(a))
+function mark(p) { // a promise: how far it is on its way, and the finished work in the middle
+  const { now } = phases(p), ring = (from, n, c) => n > 0 && h("circle", { cx: 12, cy: 12, r: 9.5, pathLength: 5, stroke: c, "stroke-dasharray": Array.from({ length: n }, () => ".68 .32").join(" ") + ` 0 ${5 - n}`, "stroke-dashoffset": -from - .16 })
+  const over = !isOpen(p) && p.worked_out.closed_as !== "done", lit = over ? 0 : now + 1
+  return h("svg.mark." + tone(p), { viewBox: "0 0 24 24", "aria-hidden": "true" }, ring(lit, 5 - lit, "#383838"), ring(0, lit, "currentColor"), !over && now > 2 && h("path", { d: GEM(12, 12, 4), fill: "currentColor", stroke: "none" }))
+}
+const GEM = (x, y, r) => `M${x} ${y - r}l${r} ${r}l${-r} ${r}l${-r} ${-r}z`
 const isOpen = p => p.worked_out.standing !== "closed"
 const fileURL = file => "/files/" + [name, ...file.split("/")].map(encodeURIComponent).join("/")
 
@@ -85,7 +94,7 @@ async function look() {
     await press
     $("#lost").hidden = true
     if (!s || asked !== name || far !== deep || s.last <= last) return
-    if (!since) $("#side ol")?.removeAttribute("data-of") // all of it is new
+    if (!since) $("#side ol.story")?.removeAttribute("data-of") // all of it is new
     record = since ? [...record, ...s.record.filter(r => r.id > last)] : s.record; older = since ? { ...s.more, record: older.record } : s.more
     last = s.last; canopy = s.canopy
     draw()
@@ -97,7 +106,7 @@ async function look() {
 async function showOlder() { deep *= 3; last = 0; await look() }
 const latest = async () => (await theList("", 1)).canopies[0]?.name
 async function choose(n) {
-  name = n; last = 0; deep = 10; seen = null; allKept = false; canopy = null; record = []; from = null; view = { x: 0, y: 0, k: 1 }
+  name = n; last = 0; deep = 10; seen = null; allKept = false; canopy = null; record = []; known = null; view = { x: 0, y: 0, k: 1 }
   setMode(null); field.value = ""; show(null); refused(null)
   history.replaceState(null, "", n ? "#" + encodeURIComponent(n) : location.pathname)
   $("#which span").textContent = n || ""; lookAtAll().catch(() => {})
@@ -171,17 +180,17 @@ function draw() {
   if (!p) n.replaceChildren()
   else {
     const offer = offered(p), title = brief(offer || p.will_be_true)
-    const step = w.awake && record.findLast(r => r.what === "step" && r.promise === +id && r.at >= w.awake.since)
-    const text = w.stuck || (w.standing === "handed over" || w.closed_as === "done" ? w.handover?.words : isOpen(p) && w.turn === "from" ? step?.words
+    const step = does(agentsOf(id).at(-1))
+    const text = w.stuck || (w.standing === "handed over" || w.closed_as === "done" ? w.handover?.words : isOpen(p) && w.turn === "from" ? null
       : isOpen(p) || w.closed_as === "answered with no" || w.closed_as === "failed" && w.answer?.answer !== "yes" ? w.answer?.words : null) // an old yes says nothing about how it ended
     const made = (w.standing === "handed over" || w.closed_as === "done") && w.handover ? works(id, w.handover.made) : []
     const mine = needsMe(p), all = () => show(["promise", +id])
     n.className = mine || made.length > 1 ? "tall" : "" // files and actions get a row of their own
-    n.replaceChildren(icon(p), h("div.about", { tabindex: -1 },
+    n.replaceChildren(mark(p), h("div.about", { tabindex: -1 },
       h("h1", {}, h("button.title", { type: "button", onclick: all }, title)),
-      h("p.state", {}, h("span." + tone(p), {}, standing(p)), h("span", { id: "clock", "data-from": w.awake ? phases(p).all.find(a => a.from).from : null }), !mine && text && h("span.step" + (step ? ".now" : ""), { title: text }, text)),
+      h("p.state", {}, h("span." + tone(p), {}, standing(p)), h("span", { id: "clock", "data-from": w.awake ? phases(p).all.find(a => a.from).from : null }), step ? tag(step, true) : !mine && text && h("span.step", { title: text }, text)),
       offer && h("p.dim.words", {}, (w.standing === "asked" ? "You asked: " : "It promised: ") + brief(p.will_be_true)),
-      mine && text && h("p.words" + (asks(p) ? ".whole" : ""), {}, text)),
+      mine && text && h("p.words" + (asks(p) ? ".whole" : ""), {}, text), w.standing === "handed over" && unseen(w.handover)),
       h("div.does", {}, made.slice(0, 3), made.length > 3 && h("button.link", { type: "button", onclick: all }, `and ${made.length - 3} more`), buttons(id, p)))
   }
   if (at) [...n.querySelectorAll("button, a")].find(b => b.textContent === at)?.focus()
@@ -193,6 +202,51 @@ function draw() {
   const box = $("#life div"), on = box.contains(held) && held.dataset.of
   box.replaceChildren(...p ? life(id, p) : []); if (on) box.querySelector(`[data-of="${CSS.escape(on)}"]`)?.focus()
   aim(); stage(); panel(); clock()
+}
+
+/* ---------- what an agent does, and who it is ---------- */
+const KINDS = { // [word, sign]; the colours are in the style sheet
+  thinks: ["Thinks", "M12 4v3M12 17v3M4 12h3M17 12h3M6.5 6.5l2 2M15.5 15.5l2 2M17.5 6.5l-2 2M8.5 15.5l-2 2"], lists: ["Lists its files", "M5 7h14M5 12h14M5 17h9"],
+  reads: ["Reads", "M12 7C9.5 5 6.5 5 4 5.5V18c2.5-.5 5.5-.5 8 1.5 2.5-2 5.5-2 8-1.5V5.5C17.5 5 14.5 5 12 7ZM12 7v12.5"], searches: ["Searches", "M5 11a6 6 0 1 0 12 0a6 6 0 1 0-12 0M15.5 15.5L20 20"],
+  writes: ["Writes", "M7 4h7l4 4v12H7ZM12.5 10.5v6M9.5 13.5h6"], changes: ["Changes", "M5 19l1-4L16 5l3 3L9 18ZM14 7l3 3"],
+  looks: ["Looks at", "M2.5 12C5 7.5 8.5 5.5 12 5.5S19 7.5 21.5 12C19 16.5 15.5 18.5 12 18.5S5 16.5 2.5 12ZM9.3 12a2.7 2.7 0 1 0 5.4 0a2.7 2.7 0 1 0-5.4 0"], reminded: ["Reminded", "M9 14 4 9l5-5M4 9h10a5.5 5.5 0 0 1 0 11h-3"] }
+function tag(x, now) { // {kind, what, screens, n: how often in a row, at}
+  const [word, d] = KINDS[x.kind] || [x.kind, ""], what = x.what?.replace(/^https?:\/\/(www\.)?/, ""), on = x.screens?.length ? x.screens.join(" and ") : ""
+  return h("span.tag." + x.kind + (now ? ".now" : "") + (x.failed ? ".not" : ""), { title: [word, x.what, on && "on " + on, x.failed && "(did not work)", x.at && clockTime(x.at)].filter(Boolean).join(" ") }, h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d })), h("b", {}, word), what && h("span", {}, what), on && h("i", {}, h("span.off", {}, "on "), on, x.failed && ", didn't work"), !on && x.failed && h("i", {}, "didn't work"), x.n > 1 && h("em", {}, "×" + x.n))
+}
+const same = (a, b) => a && a.kind === b.kind && a.what === b.what && !a.failed === !b.failed && (a.screens || []).join() === (b.screens || []).join()
+const counted = did => did.reduce((all, x) => {
+  const was = all.at(-1)
+  if (same(was, x)) was.n++
+  else if (x.kind === "looks" && was?.kind === "looks" && was.what === x.what && was.n === 1 && !was.failed && !x.failed && was.screens.length === 1 && x.screens.length) was.screens = [...was.screens, ...x.screens] // on one screen and then on the other
+  else all.push({ ...x, n: 1 })
+  return all
+}, [])
+function agents(rows) { // {id of its waking: an agent, with what it did}
+  const all = {}
+  for (const { run, what, at, promise, d } of rows) {
+    if (!run) continue
+    const a = all[run] ??= { id: run, promise, at, did: [], size: 0 }; a.size++
+    if (what === "woke") a.to = d.to
+    else if (what === "step") a.did.push(...(d.did.length ? d.did : [{ kind: "thinks" }]).map(x => ({ ...x, at })))
+    else if (what === "reminded") a.did.push({ kind: "reminded", what: d.missing.join(" "), at })
+    else if (what === "slept") Object.assign(a, { end: at, used: d.used, about: d.estimate, failed: d.failure, note: d.note })
+  }
+  return all
+}
+const awake = a => canopy.promises[a.promise]?.worked_out.awake?.run === a.id
+const title = a => nth(a) ? `Agent ${nth(a)}` : "Agent"
+const role = a => awake(a) ? a.to === "answer" ? "answers" : "works" : a.failed ? "failed" : { answer: "answered", work: "worked" }[a.to] || ""
+const clockTime = at => new Date(at * 1000).toLocaleTimeString([], { timeStyle: "medium" })
+function facts_of(a) { // how long and what it used
+  const used = awake(a) ? canopy.promises[a.promise].worked_out.awake.used : a.used
+  return h("span.much", {}, awake(a) ? h("span", { "data-from": a.at }) : a.end && lasts(a.end - a.at), used != null && ` · ${awake(a) || a.about ? "about " : ""}${used > 0 && used < .005 ? "under $0.01" : usd(used)}`)
+}
+const does = a => a && awake(a) ? a.did.at(-1) : null // now
+function story(a, most = 24) { // its tags, in the order in which it did it
+  const all = counted(a.did), key = "t" + a.id, few = all.length > most + 3 && !opened.has(key), box = h("div.tags", {})
+  const fill = few => box.replaceChildren(...[few && h("button.link", { type: "button", onclick: () => { opened.add(key); fill(false) } }, `${all.length - most} before`), ...(few ? all.slice(-most) : all).map((x, i, xs) => tag(x, awake(a) && i === xs.length - 1))].filter(Boolean))
+  fill(few); return box
 }
 
 /* ---------- the life of a promise: how far it is on its way, and what it takes ---------- */
@@ -217,6 +271,8 @@ function phases(p) { // [{s: how long, used, about: an estimate, from: it runs s
   if (now === 3) all[3].from = held - all[3].s
   return { all, now, been, back }
 }
+const agentsOf = id => Object.values(agents(record.filter(r => r.promise === +id)))
+const unseen = d => d?.unseen?.length > 0 && h("p.unseen", {}, d.unseen.join(" "))
 function life(id, p) {
   const w = p.worked_out, { all, now, been, back } = phases(p), you = p.to === ME ? "you" : p.to, about = all.some(a => a.about)
   const before = []; for (let q = canopy.promises[w.replaces]; q; q = canopy.promises[q.worked_out.replaces]) before.push(q.worked_out.used[INTELLIGENCE] || 0)
@@ -225,14 +281,14 @@ function life(id, p) {
   const here = w.stuck || (now === 3 ? `Waits for ${you === "you" ? "your" : you + "'s"} yes` : now < 3 && (!w.awake || w.failures) ? standing(p) : null)
   const row = (a, i) => h("li" + (i === now ? ".now" : been.has(i) ? ".past" : ""), i === now ? { "aria-current": "step" } : {}, h("b", {}, i === 4 && now === 4 ? standing(p) : PHASES[i]),
     (a.from || a.s >= 1) && h("span", a.from ? { "data-from": a.from } : {}, lasts(a.s)), a.used > 0 && h("span.much", {}, (a.about ? "about " : "") + (a.used < .005 ? "under $0.01" : usd(a.used))),
-    notes[i], a.waited >= 1 && note(`Waited ${lasts(a.waited)} for ${you}`), i === now && here && note(here, "." + tone(p)))
-  const step = w.awake && record.findLast(r => r.what === "step" && r.promise === +id && r.at >= w.awake.since && r.words !== "Thinks")?.words
+    notes[i], a.waited >= 1 && note(`Waited ${lasts(a.waited)} for ${you}`), i === now && here && note(here, "." + tone(p)), i === now && step && h("small", {}, tag(step, true)))
+  const step = does(agentsOf(id).at(-1))
   const takes = [...new Set([...p.rests_on.map(r => r.resource), ...Object.keys(w.used)])].map(n => {
     const r = canopy.resources[n], aside = p.rests_on.find(x => x.resource === n)?.how_much, used = w.used[n], did = w.did[n], left = w.holds[n] ?? 0, num = x => amount(n, x), kind = r?.use_counts || (aside || used != null ? "used up" : "copied")
     const [says, small] = kind === "copied" ? [did ? did.times > 1 ? `${did.times} times` : "once" : isOpen(p) ? "not used yet" : "not used", did?.last]
       : kind === "comes back" ? [`${num(aside)} ${isOpen(p) ? "taken" : "given back"}`, isOpen(p) && "Free again when it is closed"]
       : [used != null ? `${about && n === INTELLIGENCE ? "about " : ""}${num(used)} used` : isOpen(p) ? "" : "nothing used", aside && (isOpen(p) ? `${num(left)} left of ${num(aside)} set aside` : `${num(aside)} was set aside`)]
-    return h("li", {}, h("button", { type: "button", "data-of": n, onclick: () => show(["resource", n]) }, sign(n, r), h("b", {}, n), h("span", {}, says), kind === "used up" && aside && isOpen(p) && h("i", { "aria-hidden": "true" }, h("i", { style: `width:${between(left / aside, 0, 1) * 100}%` })), small && h("small" + (kind === "copied" && step && step.includes(small) ? ".now" : ""), { title: small }, small.replace(/https?:\/\/(www\.)?/, ""))))
+    return h("li", {}, h("button", { type: "button", "data-of": n, onclick: () => show(["resource", n]) }, sign(n, r), h("b", {}, n), h("span", {}, says), kind === "used up" && aside && isOpen(p) && h("i", { "aria-hidden": "true" }, h("i", { style: `width:${between(left / aside, 0, 1) * 100}%` })), small && h("small", {}, small.kind ? tag(small) : small)))
   })
   return [h("ol.way", {}, all.map(row)), takes.length > 0 && h("ul.takes", { "aria-label": "What it takes" }, takes)].filter(Boolean)
 }
@@ -277,6 +333,7 @@ function stage() {
   const svg = $("#stage"), had = document.activeElement?.closest?.("#stage .hit")?.dataset.key, rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
   const box = $("#life"); box.hidden = !canopy || !!side || !current()[1]; box.className = shown ? "" : "folded"; $("#unfold").ariaExpanded = shown
   const low = !side && innerWidth - $("#list").offsetWidth < 36 * rem ? 2.1 * rem : 0 // no room for the tabs beside the name: they go below it
+  document.body.classList.toggle("slim", innerWidth - $("#list").offsetWidth - (side && !covers() ? $("#side").offsetWidth : 0) < 36 * rem) // a narrow dock: its buttons and what the agent does now go below
   document.body.classList.toggle("low", low > 0); document.body.style.setProperty("--low", low + "px")
   const way = shown && !box.hidden ? 17.5 * rem : 0, beside = innerWidth - $("#list").offsetWidth - way > 46 * rem // else the dock goes below it
   document.body.style.setProperty("--way", beside ? way + "px" : "0px"); box.style.maxHeight = (beside ? innerHeight - 1.3 * rem : $("footer").offsetTop - .8 * rem) - 4.3 * rem - low + "px"
@@ -286,58 +343,57 @@ function stage() {
   if (mid) { view.x += (x - mid.x) * (1 - view.k); view.y += (y - mid.y) * (1 - view.k) } // the room changed: what is in its middle stays there
   mid = { x, y, wide: out, high: R, left: L }; $("#zoom").classList.toggle("up", W < 67 * rem); frame() // no room beside the dock: it goes up
   const now = performance.now(), sync = s => `animation-delay:-${now % (s * 1000)}ms` // drawing again must not restart the motion
-  const curve = (a, b, c, d) => `M${a} ${b}C${(a + c) / 2} ${b} ${(a + c) / 2} ${d} ${c} ${d}`
   const path = (d, stroke, more = {}) => h("path", { d, fill: "none", stroke, "stroke-width": 1.2, ...more })
-  const names = [], all = []
-  const [id, p] = canopy ? current() : [], w = p?.worked_out, open = p && isOpen(p), mine = p && needsMe(p), awake = w?.awake, C = "var(--waits)"
+  const all = []
+  const [id, p] = canopy ? current() : [], w = p?.worked_out, open = p && isOpen(p), mine = p && needsMe(p), C = "var(--waits)"
   const hit = (key, label, open, ...kids) => { const e = h("g.hit", { tabindex: 0, role: "button", "aria-label": label, "data-key": key, onclick: open, onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open() } } }, ...kids); e.dataset.tip = label; return e }
 
   if (canopy) {
     all.push(h("circle", { cx: x, cy: y, r: R, fill: "none", stroke: "#303030", "stroke-width": 1.2 }))
-    const kept = "#363636"
     const list = Object.entries(canopy.promises), waiting = list.filter(([, q]) => q.worked_out.waits_for_its_turn)
-    const before = list.filter(([i, q]) => i !== id && !isOpen(q) && !q.worked_out.closed_as.startsWith("replaced")).reverse().slice(0, 10) // older ones are in the list of promises
-    const step = Math.min(.17, .54 / Math.ceil(before.length / 2 || 1)) * R
-    before.forEach(([i, q], k) => {
-      const Y = y + (k % 2 ? 1 : -1) * Math.ceil((k + 1) / 2) * step, done = q.worked_out.closed_as === "done", made = done ? q.worked_out.handover.made : [], size = Math.min(4, step * .3), small = Math.min(.72 * rem, step * .42), beside = x + small + 12
-      all.push(hit("p" + i, `${standing(q)}: ${cut(brief(q.will_be_true), 300)}`, () => show(["promise", +i]),
-        path(curve(x - R, y, x, Y) + (done ? curve(x, Y, x + R, y) : ""), "transparent", { "stroke-width": Math.min(18, step * .9) }),
-        h("path.lit", { d: curve(x - R, y, x, Y), fill: "none", stroke: done ? kept : "#2c2c2c", "stroke-width": 1.1 }), done && h("path.lit", { d: curve(x, Y, x + R, y), fill: "none", stroke: kept, "stroke-width": 1.1 }),
-        h("circle", { cx: x, cy: Y, r: small * 1.25, fill: "#0a0a0a" }), h("g", { transform: `translate(${x - small} ${Y - small}) scale(${small / 24})` }, figure(q, "sleeps")), // the agent that did it
-        made.slice(0, 5).map((_, j) => h("path.gem", { d: `M${beside + j * size * 3} ${Y - size * 1.4}l${size * 1.4} ${size * 1.4}l${-size * 1.4} ${size * 1.4}l${-size * 1.4} ${-size * 1.4}z`, fill: "#d6d6d6" }))))
-      if (step > rem * 1.6) names.push(h("text", { x: beside + Math.min(5, made.length) * size * 3, y: Y - 7, style: "text-anchor:start;font-size:.8rem;pointer-events:none" }, cut(done ? handle(made[0]) + (made.length > 1 ? ` +${made.length - 1}` : "") : standing(q), Math.floor(R * .62 / (rem * .45)))))
-    })
+    // the agents of this promise, one after the other on its way; with many, the latest
+    const team = p ? agentsOf(id) : [], places = between(Math.floor(R * 1.84 / (4.4 * rem)), 2, 6), here = team.length > places ? team.slice(1 - places) : team, before = team.length - here.length
+    const gap = Math.min(R * 1.84 / (here.length + !!before), 8.5 * rem), X = k => x + (k - (here.length + !!before - 1) / 2) * gap, tall = Math.min(2.6 * rem, gap * .62), v = y - Math.max(0, 6.3 * rem - R * .6) // the height of the way: in a small circle above the middle, so that names don't meet
+    const busy = here.findLast(awake), at = busy ? X(here.indexOf(busy) + !!before) : x, now_ = does(busy), tool = now_ && now_.kind !== "thinks" && now_.kind !== "reminded" && (now_.web ? "Web tool" : "File tool")
 
-    all.push(...names)
-    const has = Object.values(canopy.resources).filter(r => !r.worked_out.made_by), rests = new Set(open ? p.rests_on.map(r => r.resource) : [])
+    const has = Object.values(canopy.resources).filter(r => !r.worked_out.made_by), rests = new Set(busy ? p.rests_on.map(r => r.resource) : [])
     has.sort((a, b) => rests.has(handle(b.what_it_is)) - rests.has(handle(a.what_it_is)))
-    const shown = has.slice(0, has.length > 5 ? 4 : 5), places = shown.length + (has.length > 5), spread = Math.max(Math.min(1.5, .36 * (places - 1)), 3.8 * rem / (R * .83) * (places - 1)) // in a small circle the names need more of it
-    const spot = k => { const a = Math.PI / 2 + (places > 1 ? spread * (.5 - k / (places - 1)) : 0); return [x + R * .83 * Math.cos(a), y + R * .83 * Math.sin(a)] }
-    const px = !p ? x : w.standing === "handed over" ? x + R : w.standing === "asked" && open ? x - R : x
-    shown.forEach((r, k) => { const [X, Y] = spot(k), n = handle(r.what_it_is), on = rests.has(n)
-      if (on && px === x) all.unshift(path(`M${x} ${y + 8}C${x} ${y + R * .45} ${X} ${y + R * .4} ${X} ${Y - 6}`, "var(--text)", { "stroke-opacity": .6, "stroke-dasharray": "2 5" }))
-      all.push(hit("r" + n, cut(r.what_it_is, 300) + (r.how_much != null ? `. ${amount(n, r.how_much - r.worked_out.used)} left` : ""), () => show(["resource", n]), h("circle", { cx: X, cy: Y, r: 15, fill: "transparent" }), h("circle.lit.ring", { cx: X, cy: Y, r: 4.5, fill: "#0a0a0a", stroke: on ? "var(--text)" : "#7a7a7a", "stroke-width": 1.5 }), h("text", { x: X, y: Y + 1.25 * rem, style: "font-size:.8rem" + (on ? ";fill:#ededed" : "") }, cut(n, 13)))) })
-    if (has.length > 5) { const [X, Y] = spot(places - 1); all.push(hit("more", `${has.length - 4} more resources`, () => show(["resources"]), h("circle", { cx: X, cy: Y, r: 15, fill: "transparent" }), h("text", { x: X, y: Y + 5 }, `+${has.length - 4}`))) }
+    const row = (n, up) => k => { const spread = Math.min(2.3, Math.max(Math.min(1.5, .36 * (n - 1)), (up ? 5.4 : 3.8) * rem / (R * .83) * (n - 1))), a = (up ? -1 : 1) * (Math.PI / 2 + (n > 1 ? spread * (.5 - k / (n - 1)) : 0)); return [x + R * .83 * Math.cos(a), y + R * .83 * Math.sin(a)] } // in a small circle the names need more of it
+    const small = R < 10 * rem, most = small ? 4 : 5, few = (xs, n = xs.length) => xs.slice(0, n > most ? most - 1 : most)
+    const thing = (X, Y, drawn, t, on) => [h("circle", { cx: X, cy: Y, r: 15, fill: "#0a0a0a" }), drawn, h("text", { x: X, y: Y + 1.4 * rem, style: "font-size:.8rem" + (on ? ";fill:#ededed" : "") }, cut(t, 13))]
+    const from = v + tall * .675 + 2.9 * rem, shown = few(has), others = has.length - shown.length, spot = row(shown.length + (others > 0))
+    shown.forEach((r, k) => { const [X, Y] = spot(k), n = handle(r.what_it_is), on = rests.has(n), uses = on && n === tool, d = Object.hasOwn(SIGNS, n) ? SIGNS[n] : SIGNS.given, c = uses ? look_of(busy)[0] : on ? "#d4d4d4" : "#8a8a8a"
+      if (on) all.unshift(path(`M${at} ${from}C${at} ${(from + Y) / 2} ${X} ${(from + Y) / 2} ${X} ${Y - 12}`, uses ? c : "#fff", uses ? { "stroke-width": 1.8 } : { "stroke-opacity": .3, "stroke-dasharray": "2 5" }))
+      all.push(hit("r" + n, cut(r.what_it_is, 300) + (r.how_much != null ? `. ${amount(n, r.how_much - r.worked_out.used)} left` : ""), () => show(["resource", n]), thing(X, Y, h("g", { transform: `translate(${X - .62 * rem} ${Y - .62 * rem}) scale(${1.24 * rem / 24})` }, h("path.lit", { d, fill: "none", stroke: c, "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round" })), n, on))) })
+    const count = (key, t, X, Y, label, to) => all.push(hit(key, label, () => show(to), h("circle", { cx: X, cy: Y, r: 15, fill: "#0a0a0a" }), h("text", { x: X, y: Y + 5 }, t)))
+    if (others) count("more", `+${others}`, ...spot(shown.length), `${others} more resources`, ["resources"])
+    // what was asked before: the finished work, along the top
+    const past = list.filter(([i, q]) => i !== id && !isOpen(q) && !q.worked_out.closed_as.startsWith("replaced")).reverse(), many = Math.max(past.length, canopy.worked_out.so_far.asked - waiting.length - 1), were = small ? [] : few(past, many), rest = many - were.length, over = row(were.length + (rest > 0), true) // a small circle has no room for names
+    were.forEach(([i, q], k) => { const [X, Y] = over(k), done = q.worked_out.closed_as === "done", made = done ? q.worked_out.handover.made : []
+      all.push(hit("p" + i, `${standing(q)}: ${cut(brief(q.will_be_true), 300)}`, () => show(["promise", +i]), thing(X, Y, done ? h("path.gem", { d: GEM(X, Y, .42 * rem), fill: "var(--done)" }) : h("circle.lit", { cx: X, cy: Y, r: .28 * rem, fill: "none", stroke: "#8a8a8a", "stroke-width": 1.5 }), made.length ? handle(made[0]).replace(/(.{7,})\.\w+$/, "$1") + (made.length > 1 ? ` +${made.length - 1}` : "") : standing(q)))) })
+    if (rest > 0) count("past", `+${rest}`, ...over(were.length), `${rest} more promises`, ["promises"])
 
-    // the agent stands where its promise is; when that is over, it sleeps at the door
-    const at = open ? px : x - R, tall = 2.6 * rem, agent = p && h("g.point", {}, h("circle", { cx: at, cy: y, r: tall * .68, fill: "#0a0a0a" }), h("g", { transform: `translate(${at - tall / 2} ${y - tall / 2}) scale(${tall / 48})` }, figure(p, doing(p), { style: sync(6) })))
     if (p) {
-      const quiet = "#333", done = w.closed_as === "done", lit = open || done ? "#e5e5e5" : "#6f6f6f", stop = open ? px : done ? x + out - me : x
-      const run = open && (awake || mine) && !still.matches
-      const bits = [path(`M${x - out + me} ${y}H${x + out - me}`, "transparent", { "stroke-width": 26 }), open || done ? path(`M${stop} ${y}H${x + out - me}`, quiet, { "stroke-dasharray": "2 5" }) : null, path(`M${x - out + me} ${y}H${stop}`, lit, { "stroke-width": 1.5, "stroke-opacity": run ? .35 : .6, class: "lit" })]
-      if (run && awake) bits.push(h("path.run", { d: `M${x - out + me} ${y}H${stop}`, pathLength: 1, fill: "none", stroke: "#fff", "stroke-width": 1.8, "stroke-dasharray": ".12 1.13", style: sync(2.6) }))
-      if (open) bits.push(agent)
-      if (!open && !done) bits.push(h("circle", { cx: x, cy: y, r: 5, fill: "#0a0a0a", stroke: "#cfcfcf", "stroke-width": 1.5 }))
-      if (w.handover && (done || w.standing === "handed over")) w.handover.made.slice(0, 5).forEach((_, j, a) => bits.push(h("path", { d: `M${x + (j - (a.length - 1) / 2) * 20} ${y - 8}l8 8l-8 8l-8-8z`, fill: "var(--text)" })))
-      all.push(hit("p" + id, `${standing(p)}: ${cut(brief(p.will_be_true), 300)}`, () => show(["promise", +id]), bits))
+      const handed = w.standing === "handed over", done = w.closed_as === "done", end = here.length ? X(here.length - 1 + !!before) : open ? x - R * .5 : x, stop = done ? x + out - me : handed ? x + R : busy ? at : end, start = x - out + me, move = busy && !still.matches
+      all.push(hit("p" + id, `${standing(p)}: ${cut(brief(p.will_be_true), 300)}`, () => show(["promise", +id]),
+        path(`M${start} ${v}H${x + out - me}`, "transparent", { "stroke-width": 26 }), (open || done) && path(`M${stop} ${v}H${x + out - me}`, "#3a3a3a", { "stroke-dasharray": "2 5" }),
+        path(`M${start} ${v}H${stop}`, done ? "var(--done)" : open ? "#e5e5e5" : "#6f6f6f", { "stroke-width": 1.5, "stroke-opacity": move ? .35 : .6, class: "lit" }), move && h("path.run", { d: `M${start} ${v}H${stop}`, pathLength: 1, fill: "none", stroke: look_of(busy)[0], "stroke-width": 2, "stroke-dasharray": ".12 1.13", style: sync(2.6) }),
+        (handed || done) && [h("circle", { cx: x + R, cy: v, r: .95 * rem, fill: "#0a0a0a" }), h("path.gem", { d: GEM(x + R, v, .55 * rem), fill: done ? "var(--done)" : C })]))
+      if (before) count("before", `+${before}`, X(0), v, `${before} agents before`, ["promise", +id])
+      here.forEach((a, k) => {
+        const on = a === busy, size = on ? tall * 1.35 : tall, cx = X(k + !!before), cy = v, e = hit("a" + a.id, `${title(a)} ${role(a)}. ${counted(a.did).map(t => tag(t).title).join(", ")}`, () => { show(["promise", +id]); $(`#side [data-run="${a.id}"]`)?.scrollIntoView() },
+          h("circle", { cx, cy, r: size * .64, fill: "#0a0a0a" }), on && h("circle.glow", { cx, cy, r: size * .92, fill: look_of(a)[0], style: sync(3.2) }),
+          h("g", { transform: `translate(${cx - size / 2} ${cy - size / 2}) scale(${size / 48})` }, figure(a, { style: sync(6) })),
+          h("text", { x: cx, y: cy + size * .5 + 1.3 * rem, style: on ? "fill:#fff;font-weight:500" : "fill:#d4d4d4" }, title(a)), h("text", { x: cx, y: cy + size * .5 + 2.45 * rem, style: "font-size:.8rem" + (a.failed ? ";fill:#ff8f86" : "") }, role(a), on && [" ", h("tspan", { "data-from": a.at })]))
+        e.card = () => [h("b", {}, portrait(a), `${title(a)} ${role(a)}`, facts_of(a)), story(a, 12)]; all.push(e)
+      })
     }
-    waiting.slice(0, 6).forEach(([i, q], k) => all.push(hit("p" + i, `Waits for its turn: ${cut(brief(q.will_be_true), 300)}`, () => show(["promise", +i]), h("circle", { cx: x - out, cy: y - 2.9 * rem - k * 1.3 * rem, r: 9, fill: "transparent" }), h("circle.lit.ring", { cx: x - out, cy: y - 2.9 * rem - k * 1.3 * rem, r: 4.5, fill: "#0a0a0a", stroke: "#a1a1a1", "stroke-width": 1.5 }))))
-    const person = (X, t, on) => all.push(h("circle", { cx: X, cy: y, r: me, fill: "#0b0b0b", stroke: on ? C : "#444" }), h("circle", { cx: X, cy: y - .3 * rem, r: .28 * rem, fill: "none", stroke: "#ededed", "stroke-width": 1.4 }), h("path", { d: `M${X - .53 * rem} ${y + .6 * rem}a${.53 * rem} ${.53 * rem} 0 0 1 ${1.06 * rem} 0`, fill: "none", stroke: "#ededed", "stroke-width": 1.4 }), h("text", { x: X, y: y + me + 1.35 * rem }, t))
-    person(x - out, waiting.length ? `You ask, ${waiting.length} more wait${waiting.length > 1 ? "" : "s"}` : "You ask", mine && px < x); person(x + out, "You accept", w?.standing === "handed over")
-    const moved = from && from.name === name && from.id === id && from.at !== (at - x) / R ? from.at * R - (at - x) : 0; from = { name, id, at: (at - x) / R }
-    if (!open && p) all.push(agent)
-    svg.replaceChildren(...all.filter(Boolean))
-    if (moved && !still.matches) svg.querySelector(".point")?.animate([{ transform: `translateX(${moved}px)` }, { transform: "none" }], { duration: 900, easing: "cubic-bezier(.6,0,.2,1)" })
+    waiting.slice(0, 6).forEach(([i, q], k) => all.push(hit("p" + i, `Waits for its turn: ${cut(brief(q.will_be_true), 300)}`, () => show(["promise", +i]), h("circle", { cx: x - out, cy: v - 2.9 * rem - k * 1.3 * rem, r: 9, fill: "transparent" }), h("circle.lit.ring", { cx: x - out, cy: v - 2.9 * rem - k * 1.3 * rem, r: 4.5, fill: "#0a0a0a", stroke: "#a1a1a1", "stroke-width": 1.5 }))))
+    const person = (X, t, on) => all.push(h("circle", { cx: X, cy: v, r: me, fill: "#0b0b0b", stroke: on ? C : "#444" }), h("circle", { cx: X, cy: v - .3 * rem, r: .28 * rem, fill: "none", stroke: "#ededed", "stroke-width": 1.4 }), h("path", { d: `M${X - .53 * rem} ${v + .6 * rem}a${.53 * rem} ${.53 * rem} 0 0 1 ${1.06 * rem} 0`, fill: "none", stroke: "#ededed", "stroke-width": 1.4 }), h("text", { x: X, y: v + me + 1.35 * rem }, t))
+    person(x - out, waiting.length ? `You ask, ${waiting.length} more wait${waiting.length > 1 ? "" : "s"}` : "You ask", mine && w.standing !== "handed over"); person(x + out, "You accept", w?.standing === "handed over")
+    svg.replaceChildren(...all.flat().filter(Boolean))
+    const last_ = team.at(-1)?.id; if (known?.[0] === name && last_ > (known[1] || 0) && !still.matches) svg.querySelector(`[data-key="a${last_}"]`)?.animate([{ opacity: 0, transform: `translateX(${-gap / 2}px)` }, {}], { duration: 700, easing: "cubic-bezier(.2,.8,.2,1)" })
+    known = [name, last_]; clock()
   } else svg.replaceChildren(...all)
   if (had) svg.querySelector(`[data-key="${CSS.escape(had)}"]`)?.focus()
 }
@@ -361,7 +417,7 @@ function overview(c) {
   const all = Object.entries(c.promises), open = all.filter(([, p]) => isOpen(p)).sort(([, a], [, b]) => a.worked_out.place - b.worked_out.place), now = open.find(([, p]) => !p.worked_out.waits_for_its_turn) || all.at(-1), did = now && isOpen(now[1]) ? now[1].worked_out.did : {}
   const kept = all.filter(([, p]) => p.worked_out.closed_as === "done").reverse(), sum = c.worked_out.so_far, things = Object.values(c.resources), made = things.filter(r => r.worked_out.made_by)
   const part = (title, number, ...kids) => h("section", {}, h("h3", {}, title, h("span", {}, number)), kids), rows = xs => h("dl.rows", {}, xs.map(([t, n]) => h("div", {}, h("dt", {}, t), h("dd", {}, String(n)))))
-  const promise = (id, p, says) => h("li.who", {}, h("button", { type: "button", "data-of": "p" + id, onclick: () => show(["promise", +id]) }, icon(p), h("b", {}, brief(p.will_be_true)), h("small." + tone(p), {}, says)))
+  const promise = (id, p, says) => h("li.who", {}, h("button", { type: "button", "data-of": "p" + id, onclick: () => show(["promise", +id]) }, mark(p), h("b", {}, brief(p.will_be_true)), h("small." + tone(p), {}, says)))
   const spent = p => p.worked_out.used[INTELLIGENCE] ? `, ${phases(p).all.some(a => a.about) ? "about " : ""}${usd(p.worked_out.used[INTELLIGENCE])}` : ""
   const thing = (n, r, small, number) => h("li", {}, h("button.thing", { type: "button", "data-of": "r" + n, onclick: () => show(r ? ["resource", n] : ["resources"]) }, sign(n, r || made[0]), h("b", {}, n), number && h("span.much", {}, number), h("small", {}, small)))
   const number = (n, r) => r.how_much == null ? did[n] && (did[n].times > 1 ? `${did[n].times} times in this promise` : "once in this promise")
@@ -400,7 +456,44 @@ function purse(r) { // what is left of the intelligence; the lighter part of the
     h("div.bar", { "aria-hidden": "true" }, h("i", { style: part(l.free) }), h("i.held", { style: part(l.held) })), h("small", {}, `${usd(l.used)} used` + (l.held > .005 ? `, ${usd(l.held)} held for a promise` : "")))
 }
 const when = at => new Date(at * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "short" })
-const entry = r => h("li" + (["step", "woke", "slept"].includes(r.what) ? ".step" : ""), {}, h("small.dim", {}, `${new Date(r.at * 1000).toLocaleString([], { dateStyle: "short", timeStyle: "medium" })}, ${who(r.by)}`), r.words)
+const opened = new Set() // the long texts and the long rows of tags that are open
+function long(text, key, of = "") { // short first
+  const open = opened.has(key) || text.length < 260 && text.split("\n").length < 5, p = h("p.words" + of + (open ? "" : ".short"), {}, text)
+  return open ? p : [p, h("button.link", { type: "button", onclick: e => { opened.add(key); p.classList.remove("short"); e.target.remove() } }, "Show all")]
+}
+const PERSON = "M12 4.5a3.7 3.7 0 1 0 0 7.4a3.7 3.7 0 1 0 0-7.4M5 20a7 7 0 0 1 14 0", CANOPY = "M4 12a8 8 0 1 0 16 0a8 8 0 1 0-16 0"
+function said(r) { // [what one of the two sides did, its words, more]
+  const d = r.d, rests = d.rests_on?.length > 0 && h("p.dim", {}, "Rests on " + uses(d.rests_on))
+  switch (r.what) {
+    case "asked": return [d.replaces ? "changed the promise" : "asked", d.will_be_true]
+    case "given": return ["gave", d.what_it_is + (d.how_much ? `, ${amount(handle(d.what_it_is), d.how_much)}` : "")]
+    case "answered": return [d.needs.some(n => n.resource === "Reply") ? "asked back" : { yes: "promised", part: "offered a part", more: "needs more", no: "said no" }[d.answer], d.words, d.answer === "part" && h("p.words", {}, d.will_be_true), d.needs.some(n => n.resource !== "Reply") && h("p.dim", {}, "Needs " + uses(d.needs)), rests]
+    case "told": return ["replied", d.words]
+    case "said yes": return ["said yes to the offer"]
+    case "go on": return ["said: go on"]
+    case "sent back": return ["sent it back", d.words]
+    case "handed over": return ["handed over", d.words, h("div.does", {}, canopy.promises[r.promise] ? works(r.promise, d.made) : d.made.map(handle).join(", ")), d.checked && long("Checked: " + d.checked, r.id + "c", ".dim"), unseen(d), d.used?.length > 0 && h("p.dim", {}, "Used " + uses(d.used))]
+    case "closed": return [{ done: "accepted", "let go": "ended it", failed: "could not keep it", "answered with no": "closed it", "replaced by another promise": "replaced it" }[d.as] || "closed it"]
+    case "started": return ["started the canopy"]
+  }
+  return ["", r.words]
+}
+function chronicle(rows, was, of) { // what happened, the latest first: what an agent did stands together, between what the two sides said
+  const all = agents(rows), items = [], mine = new Set()
+  for (const r of rows) if (!r.run || ["answered", "handed over"].includes(r.what)) items.push({ key: "e" + r.id, n: 1, at: r.at, draw: () => {
+    const [does, text, ...kids] = said(r), me = r.by !== name
+    return [h("svg.side" + (r.what === "closed" && r.d.as === "done" ? ".done" : ""), { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d: me ? PERSON : CANOPY })), h("b", {}, me ? `${who(r.by)} ${does}` : does && does[0].toUpperCase() + does.slice(1)), h("time", {}, clockTime(r.at)), h("div", {}, text && long(text, r.id), kids)]
+  } })
+  else if (!mine.has(r.run)) { mine.add(r.run); const a = all[r.run]; items.push({ key: "a" + a.id, n: a.size + (awake(a) ? "+" : ""), at: a.at, run: a.id, draw: () => [portrait(a), h("b", {}, `${title(a)} ${role(a)}`, facts_of(a)), h("time", {}, clockTime(a.at)), h("div", {}, story(a), a.note && h("p" + (a.failed ? ".failed" : ".dim"), {}, a.note))] }) }
+  const ol = was || h("ol.story", { "data-of": of }), old = new Map([...ol.children].map(e => [e.dataset.key, e])), day = at => new Date(at * 1000).toLocaleDateString([], { dateStyle: "medium" })
+  const next = items.reverse().flatMap((x, i, xs) => {
+    const kept = old.get(x.key), e = kept?.dataset.n === String(x.n) ? kept : h("li" + (x.run ? ".run" : ""), { "data-key": x.key, "data-n": x.n, "data-run": x.run }, x.draw()), today = day(x.at)
+    return i && day(xs[i - 1].at) === today ? [e] : [old.get(today) || h("li.day", { "data-key": today }, today === day(Date.now() / 1000) ? "Today" : today), e]
+  })
+  const stay = new Set(next); for (const e of old.values()) if (!stay.has(e)) e.remove()
+  let at = ol.firstChild; for (const e of next) e === at ? at = at.nextSibling : ol.insertBefore(e, at) // what one reads doesn't move
+  return ol
+}
 function panel(fresh) {
   if (!side) return
   const e = $("#side"), [kind, key] = side, at = e.scrollTop, held = e.contains(document.activeElement) && document.activeElement, focus = held && held.textContent
@@ -411,10 +504,11 @@ function panel(fresh) {
   const list = (rows, none) => rows.length ? h("ul", {}, rows) : h("p.dim", {}, none)
   let kids
   if (kind === "record") {
-    if (!fresh && e.querySelector("ol")?.dataset.of === name) { const o = e.querySelector("ol"), n = +o.dataset.last; o.prepend(...record.filter(r => r.id > n).reverse().map(entry)); o.dataset.last = last; return }
-    kids = [top("Record"), h("ol", { "data-last": last, "data-of": name }, record.toReversed().map(entry)), further("record")]
+    const was = e.querySelector("ol"), ours = was?.dataset.of === name && !fresh, all = chronicle(record, ours && was, name)
+    if (ours) return // it is in its place, and stays where one reads
+    kids = [top("Record"), all, further("record")]
   } else if (kind === "overview") kids = [top("Overview"), overview(canopy)]
-  else if (kind === "promises") kids = [top("Promises"), list(Object.entries(canopy.promises).reverse().map(([i, p]) => h("li.who", {}, h("button", { type: "button", onclick: () => show(["promise", +i]) }, icon(p), h("b", {}, brief(p.will_be_true)), h("small." + tone(p), {}, standing(p))))), "Nothing promised yet."), further("promises")]
+  else if (kind === "promises") kids = [top("Promises"), list(Object.entries(canopy.promises).reverse().map(([i, p]) => h("li.who", {}, h("button", { type: "button", onclick: () => show(["promise", +i]) }, mark(p), h("b", {}, brief(p.will_be_true)), h("small." + tone(p), {}, standing(p))))), "Nothing promised yet."), further("promises")]
   else if (kind === "resources") {
     const all = Object.values(canopy.resources), money = canopy.resources[INTELLIGENCE], made = all.filter(r => r.worked_out.made_by).reverse(), can = all.filter(r => r !== money && !r.worked_out.made_by)
     const row = r => { const n = handle(r.what_it_is), says = more(r.what_it_is); return h("li", {}, h("button.thing", { type: "button", onclick: () => show(["resource", n]) }, sign(n, r), h("b", {}, n), r.how_much != null && h("span.much", {}, `${amount(n, r.how_much - r.worked_out.used)} left`), says && h("small", {}, says), r.worked_out.changed && h("small", {}, "Changed since you accepted it")),
@@ -425,11 +519,11 @@ function panel(fresh) {
   else if (kind === "promise" && !canopy.promises[key]) kids = [top("Promise"), h("p.dim", {}, "This one is older than what is shown here."), further("promises")]
   else if (kind === "promise") {
     const p = canopy.promises[key], [head, ...rest] = p.will_be_true.split("\n"), w = p.worked_out, a = w.answer, d = w.handover, asked = record.find(r => r.id === key)?.words.replace(/^Asked[^:]*: /, ""), next = Object.entries(canopy.promises).find(([, q]) => q.worked_out.replaces === key)
-    kids = [top("Promise"), h("div.who", {}, icon(p), h("h2.words", {}, head)), rest.length && h("p.words.soft", {}, rest.join("\n").trim()), h("div.life", {}, life(key, p)), facts([
+    kids = [top("Promise"), h("div.who", {}, mark(p), h("h2.words", {}, head)), rest.length && h("p.words.soft", {}, rest.join("\n").trim()), h("div.life", {}, life(key, p)), facts([
       ["Asked", asked && p.will_be_true.startsWith(asked) ? null : asked], next && ["It was changed to", link(cut(brief(next[1].will_be_true), 160), ["promise", +next[0]])], ["Who to whom", `${p.from} to ${p.to === ME ? "you" : p.to}`],
       a && [asks(p) ? "It asks" : "Answer", a.words], a?.answer === "part" && a.will_be_true !== p.will_be_true && ["Offers", a.will_be_true], a?.needs?.length && !asks(p) && ["Needs", uses(a.needs)],
-      d && ["Handed over", d.words], d && ["Made", works(key, d.made)], d && ["Checked", d.checked]]),
-      buttons(key, p), h("p.dim", { style: "margin:1.6rem 0 .6rem" }, "What happened"), h("ol", {}, record.filter(r => r.promise === key).reverse().map(entry)), asked == null && further("record")]
+      d && ["Handed over", d.words], d && ["Made", works(key, d.made)], d && ["Checked", [d.checked, unseen(d)].filter(Boolean)]]),
+      buttons(key, p), h("p.dim", { style: "margin:1.6rem 0 .6rem" }, "What happened"), chronicle(record.filter(r => r.promise === key), e.querySelector(`ol[data-of="p${key}"]`), "p" + key), asked == null && further("record")]
   } else {
     const r = canopy.resources[key], l = r?.worked_out, by = l?.made_by && canopy.promises[l.made_by]
     kids = !r ? [top("Resource"), h("p", {}, `${key} is not there any more.`)] : [top("Resource"), h("div.who", {}, sign(key, r), h("h2.words", {}, key)), r === canopy.resources[INTELLIGENCE] && purse(r), facts([
@@ -554,7 +648,8 @@ addEventListener("keydown", e => {
 const tip = $("#tip")
 function tell(e) {
   const t = e.target.closest?.("[data-tip]"); tip.hidden = !t; if (!t) return
-  tip.textContent = t.dataset.tip; const b = e.clientX ? { x: e.clientX, y: e.clientY } : (r => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 }))(t.getBoundingClientRect())
+  tip.className = t.card ? "card" : ""; if (t.card) { tip.replaceChildren(...t.card()); clock() } else tip.textContent = t.dataset.tip
+  const b = e.clientX ? { x: e.clientX, y: e.clientY } : (r => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 }))(t.getBoundingClientRect())
   tip.style.left = Math.min(b.x + 14, innerWidth - tip.offsetWidth - 12) + "px"; tip.style.top = Math.min(b.y + 16, innerHeight - tip.offsetHeight - 12) + "px"
 }
 const board = $("#stage"), zooms = $("#zoom").children
