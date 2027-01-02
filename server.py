@@ -183,6 +183,7 @@ if __name__ == "__main__":
     args = args.parse_args()
     agent.die_together()
     ThreadingHTTPServer.allow_reuse_address = False  # on Windows, reuse would let two servers share one port
+    ThreadingHTTPServer.request_queue_size = 128  # with the usual 5, Windows turns knocks away when many come at once
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Door)
     Door.canopies = Canopies(args.data)
     Door.canopies.wake_after_a_stop()
