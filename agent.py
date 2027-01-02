@@ -18,9 +18,10 @@ WEB_CALL = 0.02
 LONGEST_STEP = 16000  # tokens; bounds by how much one run can go over its limit
 LOOK = "mcp__page__look"  # look.py: a page as it looks on a screen
 TOOLS = {"File tool": ["Read", "Glob", "Grep", "Write", "Edit", LOOK], "Web tool": ["WebSearch", "WebFetch"]}
-IN_WORDS = {"Read": "Reads {}", "Write": "Writes {}", "Edit": "Changes {}", "Glob": "Looks which files are there", "Grep": "Searches its files for {}",
-            LOOK: "Looks at {}",
-            "WebSearch": "Searches the web for {}", "WebFetch": "Reads {}"}
+KINDS = {"Read": ("reads", False), "Write": ("writes", False), "Edit": ("changes", False), "Glob": ("lists", False), "Grep": ("searches", False),
+         LOOK: ("looks", False), "WebSearch": ("searches", True), "WebFetch": ("reads", True)}  # what a call is, and whether it is on the web
+IN_WORDS = {("reads", False): "Reads {}", ("writes", False): "Writes {}", ("changes", False): "Changes {}", ("lists", False): "Looks which files are there",
+            ("searches", False): "Searches its files for {}", ("looks", False): "Looks at {}", ("searches", True): "Searches the web for {}", ("reads", True): "Reads {}"}
 ONLY_LOOKING = {"Read", "Glob", "Grep"}
 REPLY = "Reply"  # the need of an answer "more" that is a question to the asker
 KEPT = "kept"  # a folder in the canopy's folder in which the agent can only look
@@ -31,7 +32,7 @@ You wake when it is the canopy's turn, say one thing, and sleep. You will rememb
 
 You can do only what your tools can do: files in your own folder, and what else is listed. You can't run programs, and you can't send or publish anything. Say so instead of pretending.
 
-When you are asked to ANSWER, decide what the canopy can promise. Don't do the work yet: now you can only look at the files in the folder. When you work, you can also write files and use the other tools that the resources name.
+When you are asked to ANSWER, decide what the canopy can promise. Don't do the work yet: now you can only look at the files in the folder. When you work, you can also write files, see your pages and drawings as pictures, as on a computer and on a phone, and use the other tools that the resources name.
 - yes: it can keep exactly what was asked, resting on resources that are free now. Work starts at once.
 - part: it can keep less, or something else. Write in will_be_true the whole promise it can give. Nothing happens until the asker says yes to it.
 - more: it could keep what was asked if it got more. Name what is missing in needs, with an amount where it counts.
@@ -45,7 +46,7 @@ When you are asked to WORK, make the promise true, and make the work as good as 
 - The finished work has to be in files in your folder, in a form that the asker can open directly. An answer in words goes into a file too.
 - What the asker has to know about the work, such as what you made up or what they still have to fill in, goes into words, not onto the work, unless they want it marked there.
 - Then check: read every finished file again after your last change to it, also when you have just written it. Ask two things. Is each part of the promise there? And is it good: what would somebody who is an expert in this kind of work find weak? Mend what is missing and what is weak. Before each further round of mending, searching or adding, ask: would whoever uses this work notice the difference? If not, it is finished: say "hand over". The intelligence held for the promise is a limit, not a goal; what is left goes back to the canopy for its next promise, and a small piece of work needs little of it however much is there. In checked, say what you looked at and what you found, honestly, also what you could not check.
-- A page, a game or a drawing you have to see: look at it with the tool look, a page on a computer and on a phone, before you hand over. Judge what you see, not what the code should do: is anything cut off, squashed, empty, hard to read or plain, and would somebody who designs for a living put their name under it? Mend it and look again. Look at the finished state too, after the last change.
+- A page, a game or a drawing you have to see: look at it with the tool look, a page on a computer and on a phone, before you hand over. Judge what you see, not what the code should do: is anything cut off, squashed, empty, hard to read or plain, and would somebody who designs for a living put their name under it? Mend it and look again. After your last change, look at the finished state too, on both screens in one step: the program checks this, and a handover with a page or a drawing that you haven't seen as it is now doesn't count yet.
 - In made, name each file that belongs to the finished work and what it is, also one that was there before and that the work needs. When the asker accepts, the program keeps a copy of exactly these files in the folder kept, under the number of the promise. You can read there, but not write; everything outside of it you may change. In used, name how much you used of resources that are used up, except intelligence, which is counted for you.
 - If you notice that the promise can't be kept, stop at once and say part (what can be kept instead), more (what is missing) or no. In words, say what is done already and what is missing.
 
@@ -122,28 +123,39 @@ def command(to, resources, limit):
             # not --safe-mode: it would drop the tool look without a word
             "--restricted", "--strict-mcp-config", "--disable-slash-commands", "--no-chrome",
             "--permission-mode", "acceptEdits", "--permission-prompts", "none", "--no-session-persistence",
-            "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
+            "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
 
 
-def run(prompt, to, tools, folder, limit, step, started):
-    """One run. Gives back what the agent said, what it used, and what went wrong."""
+def run(prompt, to, tools, folder, limit, step, started, check):
+    """One run. Gives back what the agent said, what it used, and what went wrong.
+    `check` gets what it says at the end; if it gives back words, the same run goes on with them."""
     process = subprocess.Popen(command(to, tools, limit), cwd=folder, env=environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     started(process.kill)
     try:
-        return listen(process, prompt, folder, step)
+        return listen(process, prompt, folder, step, check)
     finally:
         process.kill()  # does nothing when it ended by itself
 
 
-def listen(process, prompt, folder, step):
-    doing, web, begun, end, noise = [], 0, 0, None, ""
-    try:
-        process.stdin.write(prompt)
-        process.stdin.close()
-    except OSError:
-        pass  # it stopped already; its output says why
+def listen(process, prompt, folder, step, check):
+    did, waits, paid, begun, end, reply, noise = [], {}, None, 0, None, None, ""
+
+    def say(words):
+        try:
+            process.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": words}}) + "\n")
+            process.stdin.flush()
+        except OSError:
+            pass  # it stopped already; its output says why
+
+    def write_down():  # a step is complete when it is paid for and its file tools have answered
+        nonlocal did, paid
+        if paid is not None and not waits:
+            step(did, paid + WEB_CALL * sum(x["web"] for x in did))
+            did, paid = [], None
+
+    say(prompt)
     for line in process.stdout:
         try:
             said = json.loads(line)
@@ -151,26 +163,46 @@ def listen(process, prompt, folder, step):
             noise = line.strip() or noise
             continue
         if said["type"] == "assistant":
-            calls = [c for c in said["message"]["content"] if c["type"] == "tool_use" and c["name"] in IN_WORDS]
-            doing += [describe(c, folder) for c in calls]
-            web += sum(c["name"] in TOOLS["Web tool"] for c in calls)
+            for c in said["message"]["content"]:
+                if c["type"] == "tool_use" and c["name"] in KINDS:
+                    did.append(describe(c, folder))
+                    if not did[-1]["web"]:  # the web can take long, and whether it answered decides nothing
+                        waits[c["id"]] = did[-1]
+        elif said["type"] == "user":
+            for c in said["message"]["content"]:
+                if isinstance(c, dict) and c.get("tool_use_id") in waits:
+                    about = waits.pop(c["tool_use_id"])
+                    if c.get("is_error"):
+                        about["failed"] = True
+            write_down()
         elif said["type"] == "stream_event" and said["event"]["type"] == "message_start":
             begun = cost(said["event"]["message"]["usage"])
         elif said["type"] == "stream_event" and said["event"]["type"] == "message_delta":
-            step(doing, cost(said["event"]["usage"]) + WEB_CALL * web)
-            doing, web, begun = [], 0, 0
+            paid, begun = cost(said["event"]["usage"]), 0
+            write_down()
         elif said["type"] == "result":
-            end = said
+            says_now = None if said["is_error"] else said.get("structured_output")
+            reply = says_now or reply  # what it said before a reminder still counts if nothing comes after it
+            more = says_now and check(says_now, said["total_cost_usd"])
+            end = None if more else said
+            if more:
+                say(more)
+            else:
+                try:
+                    process.stdin.close()
+                except OSError:
+                    pass
     process.wait()
+    waits.clear()
+    if begun:  # it was stopped in the middle of a step: what it had read by then is paid for
+        paid = begun
+    write_down()
     if not end:
-        if begun:  # it was stopped in the middle of a step: what it had read by then is paid for
-            step(doing, begun)
-        return {"reply": None, "used": None, "error": f"The agent stopped without a word. {noise}".strip()}
+        return {"reply": reply, "used": None, "error": f"The agent stopped without a word. {noise}".strip()}
     if end["subtype"] == "error_max_budget_usd":
-        return {"reply": None, "used": end["total_cost_usd"], "error": "Its limit was reached.", "limit": True}
-    reply = end.get("structured_output")
+        return {"reply": reply, "used": end["total_cost_usd"], "error": "Its limit was reached.", "limit": True}
     return {"reply": reply, "used": end["total_cost_usd"],
-            "error": None if reply and not end["is_error"] else str(end.get("result") or end.get("errors") or "It said nothing.")[:500]}
+            "error": None if end.get("structured_output") and not end["is_error"] else str(end.get("result") or end.get("errors") or "It said nothing.")[:500]}
 
 
 def cost(usage):
@@ -178,20 +210,36 @@ def cost(usage):
 
 
 def describe(call, folder):
-    """A tool call in plain words, such as "Writes notes.md"."""
-    about = next((str(call["input"][k]) for k in ("file_path", "url", "query", "pattern", "path") if call["input"].get(k)), "")
-    return IN_WORDS[call["name"]].format(about.replace(str(folder) + os.sep, "")[:200])
+    """A tool call in its parts: its kind, the file, address or words it is about, and for a look the screen."""
+    kind, web = KINDS[call["name"]]
+    asked = call["input"]
+    about = str(asked.get("file_path") or asked.get("url") or asked.get("query") or (asked.get("pattern") if kind == "searches" else "") or "")
+    if asked.get("file_path"):
+        try:
+            about = os.path.relpath(os.path.join(folder, about), folder).replace(os.sep, "/")
+        except ValueError:
+            pass  # on another drive
+    return {"kind": kind, "what": about[:300], "web": web, "screens": [str(asked.get("screen"))] if kind == "looks" else []}
 
 
-def uses(doing):
-    """The resources that a tool call in plain words is about: its tool, and the file if there is one."""
-    for call, says in IN_WORDS.items():
+def in_words(x):
+    """The parts of a tool call as a sentence, such as "Looks at index.html on a phone"."""
+    return IN_WORDS[x["kind"], x["web"]].format(x["what"]) + "".join(f" on a {s}" for s in x["screens"]) + " (it failed)" * bool(x.get("failed"))
+
+
+def in_parts(words):
+    """The other way round, for old entries: they have only the sentence, and no screen."""
+    for (kind, web), says in IN_WORDS.items():
         head = says.removesuffix("{}")
-        about = doing[len(head):]
-        if doing.startswith(head) and not (call == "Read" and about.startswith(("http://", "https://"))):
-            tool = next(name for name, calls in TOOLS.items() if call in calls)
-            return [tool, about.replace(os.sep, "/")] if call in ("Read", "Write", "Edit", LOOK) else [tool]
-    return []
+        if words.startswith(head):
+            about = words[len(head):]
+            web = web or kind == "reads" and about.startswith(("http://", "https://"))
+            return {"kind": kind, "what": about if web or kind == "searches" else about.replace("\\", "/"), "web": web, "screens": []}
+
+
+def uses(x):
+    """The resources that a tool call is about: its tool, and the file if there is one."""
+    return ["Web tool"] if x["web"] else ["File tool", *([x["what"]] if x["kind"] in ("reads", "writes", "changes", "looks") else [])]
 
 
 def die_together():

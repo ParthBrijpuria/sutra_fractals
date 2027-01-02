@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import agent
-from look import inside
+from look import SCREENS, browser, inside
 
 INTELLIGENCE = "Intelligence"
 USE_COUNTS = ("used up", "comes back", "copied")
@@ -36,6 +36,9 @@ ENTRY = 500  # letters of one of these; what is longer is cut and can be looked 
 LONG = 1000  # letters of what a resource is
 AGENTS = 8  # at the same time, over all canopies: each is a program of its own on this computer; the others wait
 TRIES = 3  # so many failures in a row, then the canopy waits until somebody says "go on"
+REMINDERS = 2  # for one handover: so often the agent is told what it hasn't seen, then it counts as it is and says so
+PAGES = (".html", ".htm")
+NO_PART_OF_A_PAGE = (*PAGES, ".md", ".txt")  # any other file of a handover can change how its pages look
 
 
 class Refused(Exception):
@@ -110,18 +113,20 @@ def work_out(name, rows, canopy=None):
             old = promises.get(d.get("replaces"))
             promises[id_] = {"from": name, "to": by, "will_be_true": d["will_be_true"], "rests_on": [], "worked_out": {
                 "standing": "asked", "closed_as": None, "turn": "from", "answer": None, "handover": None,
-                "used": {}, "used_since_yes": {}, "failures": 0, "waits_for_its_turn": False, "stuck": None, "awake": None, "way": [], "did": {}, "replaces": d.get("replaces"), "kept": [], "number": len(promises) + 1,
+                "used": {}, "used_since_yes": {}, "failures": 0, "waits_for_its_turn": False, "stuck": None, "awake": None, "way": [], "did": {}, "replaces": d.get("replaces"), "kept": [], "reminded": 0, "number": len(promises) + 1,
                 "has_asked": bool(old and old["worked_out"]["has_asked"]),
                 "place": old["worked_out"]["place"] if old else id_}}
         elif what == "woke":
-            now["awake"] = {"since": at, "to": d["to"], "used": 0}
+            now["awake"] = {"run": id_, "since": at, "to": d["to"], "used": 0}
         elif what == "step":
             now["awake"]["used"] += d["used"]  # an estimate, put right when the agent sleeps
             spend(p, INTELLIGENCE, d["used"])
-            for doing in d["doing"]:
-                for name_ in agent.uses(doing):
+            for part in d["did"]:
+                for name_ in agent.uses(part):
                     if name_ in resources:
-                        now["did"][name_] = {"times": now["did"].get(name_, {"times": 0})["times"] + 1, "last": doing}
+                        now["did"][name_] = {"times": now["did"].get(name_, {"times": 0})["times"] + 1, "last": part}
+        elif what == "reminded":
+            now["reminded"] += 1
         elif what == "slept":
             run, now["awake"] = now["awake"], None
             if d["used"] is not None:
@@ -145,7 +150,7 @@ def work_out(name, rows, canopy=None):
             p["will_be_true"] = now["answer"]["will_be_true"]
             now.update(standing="agreed", turn="from")
         elif what == "handed over":
-            now.update(standing="handed over", turn="to", handover=d)
+            now.update(standing="handed over", turn="to", handover=d, reminded=0)
             for u in d["used"]:
                 spend(p, u["resource"], u["how_much"])
             was = {k: r["worked_out"]["kept"] for k, r in resources.items() if r["worked_out"]["made_by"] == d["promise"] or k in map(handle, d["made"])}
@@ -166,7 +171,7 @@ def work_out(name, rows, canopy=None):
             for name_ in now["kept"]:
                 resources[name_]["worked_out"]["kept"] = d["promise"]
         if what != "step" and d.get("promise", id_) in promises:
-            promises[d.get("promise", id_)]["worked_out"]["way"].append({"at": at, "what": what, **in_short(what, d, run)})
+            promises[d.get("promise", id_)]["worked_out"]["way"].append({"id": id_, "at": at, "what": what, **in_short(what, d, run)})
 
     for r in resources.values():
         r["worked_out"]["held"] = 0
@@ -275,7 +280,9 @@ def tell(what, d):
     if what == "woke":
         return f"An agent woke to {d['to']}, with {d['limit']:.2f} of intelligence at most."
     if what == "step":
-        return "; ".join(d["doing"]) or "Thinks"
+        return "; ".join(map(agent.in_words, d["did"])) or "Thinks"
+    if what == "reminded":
+        return "The program asked for another look: " + " ".join(d["missing"])
     if what == "slept":
         used = f"It used {d['used']:.3f} of intelligence." if d["used"] is not None else "What it used is an estimate."
         return "The agent sleeps. " + used + (f" {d['note']}" if d["note"] else "")
@@ -292,7 +299,7 @@ def tell(what, d):
         return "Yes to what the canopy offered."
     if what == "handed over":
         used = " Used: " + ", ".join(much(u) for u in d["used"]) + "." if d["used"] else ""
-        return f"Handed over: {'; '.join(d['made'])}. {d['words']} Checked: {d['checked']}{used}"
+        return f"Handed over: {'; '.join(d['made'])}. {d['words']} Checked: {d['checked']}{used}{''.join(f' {x}' for x in d.get('unseen', []))}"
     if what == "sent back":
         return "Sent back: " + d["words"]
     if what == "go on":
@@ -371,7 +378,11 @@ class Canopies:
         """What happened in a canopy after an entry, in order; the latest `most` of it."""
         with self.lock:
             found = self.db.execute("select id, at, by, what, details from record where canopy=? and id>? order by id desc limit ?", (canopy, since, most)).fetchall()
-        return [(i, at, by, what, json.loads(d)) for i, at, by, what, d in reversed(found)]
+        found = [(i, at, by, what, json.loads(d)) for i, at, by, what, d in reversed(found)]
+        for *_, what, d in found:
+            if what == "step" and "doing" in d:  # an old entry: what the agent did stands there in words
+                d["did"] = [x for x in map(agent.in_parts, d.pop("doing")) if x]
+        return found
 
     def look(self, canopy):
         """The canopy as it is now. It is kept and goes on changing: use it only while you hold the lock."""
@@ -566,8 +577,9 @@ class Canopies:
                     try:
                         self.write_record(name, folder / RECORD)
                         done = self.run(prompt=prompt, to=to, tools=tools, folder=folder, limit=limit,
-                                        step=lambda doing, used: self.step(name, promise, doing, used),
-                                        started=lambda stop: self.started(name, promise, stop))
+                                        step=lambda did, used: self.step(name, promise, did, used),
+                                        started=lambda stop: self.started(name, promise, stop),
+                                        check=lambda reply, used: self.remind(name, promise, to, limit - used, reply))
                     except Exception as e:  # whatever breaks in a run has to show in the record
                         done = {"reply": None, "used": None, "error": f"{type(e).__name__}: {e}"}
                     with self.lock:
@@ -598,7 +610,7 @@ class Canopies:
         while canopy["promises"][chain[-1]]["worked_out"]["replaces"]:
             chain.append(canopy["promises"][chain[-1]]["worked_out"]["replaces"])
         found = [(by, what, d) for i, _, by, what, d in self.rows(name, chain[-1] - 1)
-                 if d.get("promise") in chain and what not in ("woke", "step", "closed") and (what != "slept" or d["note"])
+                 if d.get("promise") in chain and what not in ("woke", "step", "reminded", "closed") and (what != "slept" or d["note"])
                  or i == promise and not p["will_be_true"].startswith(d["will_be_true"])]  # it stands above already
         last = next((n for n in reversed(range(len(found))) if found[n][1] == "sent back"), None)
         lines = [f"{by}: {tell(what, d) if n == last else cut(tell(what, d), ENTRY)}" for n, (by, what, d) in enumerate(found)]
@@ -627,9 +639,9 @@ class Canopies:
             lines.append(f"- {len(left_out)} older ones: " + " and ".join(x for x in (made[:-FILES] and "look which files are in the folder", given[:-FILES] and f'search {RECORD} for "Resource given"') if x))
         return lines
 
-    def step(self, name, promise, doing, used):
+    def step(self, name, promise, did, used):
         with self.lock:
-            self.add(name, name, "step", promise=promise, doing=doing, used=used)
+            self.add(name, name, "step", promise=promise, did=did, used=used)
 
     def started(self, name, promise, stop):
         with self.lock:
@@ -637,11 +649,56 @@ class Canopies:
             if self.look(name)["promises"][promise]["worked_out"]["standing"] == "closed":  # ended before the agent was up
                 stop()
 
+    def remind(self, name, promise, to, left, reply):
+        """What the agent is told when it hands over what it hasn't seen. None: what it says counts as it is, or take() tells why not."""
+        with self.lock:
+            canopy = self.look(name)
+            p = canopy["promises"][promise]
+            try:
+                if to != "work" or reply["answer"] != "hand over" or p["worked_out"]["standing"] == "closed" or p["worked_out"]["reminded"] == REMINDERS or left < SMALLEST:
+                    return None
+                missing = self.hand_over(canopy, p, reply)[1]["unseen"]
+                if not missing or not browser():
+                    return None
+            except (Refused, KeyError, TypeError, ValueError, AttributeError, RuntimeError):
+                return None
+            self.add(name, name, "reminded", promise=promise, missing=missing)
+        return ("The program has checked your handover; it doesn't count yet. " + " ".join(missing) + " Look at that now, everything that is missing in one step. "
+                "If it is good, hand over again with the same content. If you have to mend something, look again after the last change.")
+
+    def unseen(self, canopy, made):
+        """In words, what the agent hasn't seen as it is now. What was accepted and hasn't changed since needs no new look."""
+        changed, seen, accepted = {}, {}, {}
+        for i, _, _, what, d in self.rows(canopy["name"]):
+            for n, x in enumerate(d["did"] if what == "step" else []):
+                if x["kind"] in ("writes", "changes") and not x.get("failed"):
+                    changed[x["what"].casefold()] = i, n
+                elif x["kind"] == "looks" and not x.get("failed"):
+                    seen.update({(x["what"].casefold(), screen): (i, n) for screen in x["screens"]})
+            accepted.update({name.casefold(): (i, 0) for name in d.get("kept", [])})
+        when = lambda name: changed.get(name.casefold(), (0, 0))
+        in_words = lambda name: self.file(canopy, name).read_text("utf-8", "replace")
+        said = []
+        for name in made:
+            page = name.lower().endswith(PAGES)
+            if not page and not name.lower().endswith(".svg"):
+                continue
+            last = max([name, *(m for m in made if page and not m.lower().endswith(NO_PART_OF_A_PAGE))], key=when)
+            if accepted.get(name.casefold(), (0, 0)) > when(last):
+                continue
+            missing = [s for s in SCREENS if seen.get((name.casefold(), s), (0, 0)) <= when(last)]
+            after = "after its last change." if last == name else f"after the last change to {last}."
+            if page and missing:
+                said.append(f"{name} was not seen on a {' or a '.join(missing)} {after}")
+            elif not page and len(missing) == len(SCREENS) and not any(Path(name).name in in_words(m) for m in made if m.lower().endswith((*PAGES, ".css", ".js"))):
+                said.append(f"{name} was not seen {after}")  # a drawing that a page shows is seen there
+        return said
+
     def take(self, name, promise, to, limit, done):
         """Writes down what the agent said, if it fits the rules; if not, why it didn't count."""
         canopy = self.look(name)
         p, reply = canopy["promises"][promise], done["reply"]
-        note, failure, entry = done["error"] or "", bool(done["error"]) and not done.get("limit"), None
+        note, failure, entry = done["error"] or "", bool(done["error"]) and not done.get("limit") and not reply, None
         if p["worked_out"]["standing"] == "closed":
             note, failure = "The promise was closed meanwhile.", False
         elif reply:
@@ -691,7 +748,7 @@ class Canopies:
                             "will_be_true": words(reply["will_be_true"]) if kind == "part" else None}
 
     def hand_over(self, canopy, p, reply):
-        made, used = [], []
+        made, names, used = [], [], []
         for m in reply["made"]:
             path = self.file(canopy, m["file"])
             if not path:
@@ -702,6 +759,7 @@ class Canopies:
                 raise Refused(f"{name} is a version that was accepted before; the finished work has to be outside of {KEPT}.")
             if name.lower() == RECORD or has and not has["worked_out"]["made_by"]:
                 raise Refused(f"{name} is the name of another resource; the file needs another one.")
+            names.append(name)
             made.append(f"{name}: {words(m['what_it_is'], 500)}")
         if not made:
             raise Refused("Nothing was handed over: the finished work has to be in a file.")
@@ -713,4 +771,4 @@ class Canopies:
             if amount(x["how_much"]) > left_of(p, name) + 1e-9:
                 raise Refused(f"It used {x['how_much']:g} of {name}, but the promise rests on {left_of(p, name):g}.")
             used.append({"resource": name, "how_much": x["how_much"]})
-        return "handed over", {"words": words(reply["words"]), "made": made, "checked": words(reply["checked"]), "used": used}
+        return "handed over", {"words": words(reply["words"]), "made": made, "checked": words(reply["checked"]), "used": used, "unseen": self.unseen(canopy, names)}

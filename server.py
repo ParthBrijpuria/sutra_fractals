@@ -16,6 +16,17 @@ KINDS.add_type("font/woff2", ".woff2")
 CONSTRAINTS = [["Promises at work at the same time", 1], ["Failures in a row, then it waits for you", TRIES], ["Least intelligence to start an agent, in US dollars", SMALLEST]]
 
 
+def entry(canopy, i, at, by, what, d):
+    """An entry of the record: in words, in its parts (`d`), and the run of an agent that it belongs to."""
+    promise, run = i if what == "asked" else d.get("promise"), None
+    if what in ("woke", "step", "reminded", "slept", "answered", "handed over"):
+        way = canopy["promises"][promise]["worked_out"]["way"]
+        run = next((w["id"] for w in reversed(way) if w["what"] == "woke" and w["id"] <= i), None)
+        if what == "slept":  # the true cost, or what its steps add up to
+            d = d | {k: w[k] for w in way if w["id"] == i for k in ("used", "estimate")}
+    return {"id": i, "at": at, "by": by, "what": what, "promise": promise, "run": run, "words": tell(what, d), "d": d}
+
+
 class Door(BaseHTTPRequestHandler):
     canopies = None
     protocol_version = "HTTP/1.1"
@@ -83,14 +94,16 @@ class Door(BaseHTTPRequestHandler):
             rows = self.canopies.rows(name, since, -1 if since else most * 10 + 1)
             more = {"promises": bool(over), "resources": bool(made), "record": not since and len(rows) > most * 10}
             left_out = {*over}, {*made}
+            rows = rows[1 if more["record"] else 0:]
+            if more["record"]:  # the present work is always there in full
+                now = {i for i, p in canopy["promises"].items() if p["worked_out"]["standing"] != "closed"} or {*[*canopy["promises"]][-1:]}
+                rows = [r for r in self.canopies.rows(name, min(now, default=last) - 1) if r[0] < rows[0][0] and (r[0] in now or r[4].get("promise") in now)] + rows
             data = json.dumps({
                 "canopy": {**canopy, "promises": {i: p for i, p in canopy["promises"].items() if i not in left_out[0]},
                            "resources": {n: {**r, "worked_out": {**r["worked_out"], "file": bool(self.canopies.file(canopy, n)), "changed": self.canopies.changed_since(canopy, n)}}
                                          for n, r in canopy["resources"].items() if n not in left_out[1]},
                            "worked_out": {**canopy["worked_out"], "folder": str(self.canopies.files_of(canopy)), "constraints": CONSTRAINTS}},
-                "last": last, "more": more, "record": [
-                    {"id": i, "at": at, "by": by, "what": what, "promise": i if what == "asked" else d.get("promise"), "words": tell(what, d)}
-                    for i, at, by, what, d in rows[1 if more["record"] else 0:]]})
+                "last": last, "more": more, "record": [entry(canopy, *row) for row in rows]})
         self.send(200, data.encode(), "application/json")
 
     def send_screen(self, file):

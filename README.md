@@ -16,6 +16,8 @@ The agent finds a copy of its canopy's record in `record.txt` in its folder, bro
 When a handover is accepted, its files are copied to `kept/<promise>/` in that folder. The agent can read there but not write, so no later work can harm an accepted version.
 An agent remembers nothing. It is told its promise, what happened with it last, the latest resources and the latest five asks in short; what is older it looks up in the folder and in `record.txt`. So it reads about as much for the 300th promise as for the 10th.
 
+A page is handed over only when the agent has seen it on a computer and on a phone after its last change; a drawing needs one look. The program checks this in the record. If a look is missing, it says so and the same run goes on, at most twice. Then, or without money or a browser, the work is handed over as it is and the program writes beside it what wasn't seen.
+
 ## Start
 
 You need Windows, Python 3.12 or newer, and [Claude Code](https://claude.com/claude-code), signed in. With Chrome or Edge, the agent also sees the pages it makes. Nothing else is installed.
@@ -42,7 +44,7 @@ Every request carries the header `X-Door: 1`. A refusal has a status of 400 or m
 | Request | What |
 |---|---|
 | `GET /list?for=Person&has=tide&most=50` | `{canopies: [{name, state}], more}`: the canopies whose name contains `has` (empty: all). `state` is `waits` (for the side named in `for`: its turn, or the promise is stuck), `works` (an agent is awake) or `sleeps`; in this order, in each the one in which something happened last first. `more`: there are more than `most` |
-| `GET /canopy?name=N&since=ID&most=10` | `null` if nothing happened after entry `ID`; else `{canopy, last, record, more}`. `last` is the next `since`; `record` holds only the new entries. Ask about once a second. Everything open is in it, but only the latest `most` closed promises (those that were replaced are counted apart), the latest `most` resources that a promise made and, with `since=0`, the latest 10 × `most` entries; `more: {promises, resources, record}` says what there is more of: ask with a larger `most` |
+| `GET /canopy?name=N&since=ID&most=10` | `null` if nothing happened after entry `ID`; else `{canopy, last, record, more}`. `last` is the next `since`; `record` holds only the new entries. Ask about once a second. Everything open is in it, but only the latest `most` closed promises (those that were replaced are counted apart), the latest `most` resources that a promise made and, with `since=0`, the latest 10 × `most` entries and every entry of the present promise (those that are open, else the latest), so there can be a gap between the two; `more: {promises, resources, record}` says what there is more of: ask with a larger `most` |
 | `GET /files/N/path` | a file of the canopy, shown as a stranger's page (it can't use the door). Needs no header |
 | `POST /start` | `{by, name, how_much}` |
 | `POST /ask` | `{by, of, will_be_true, replaces?}` gives `{promise: id}`. With `replaces`, the old promise is closed, its agent is stopped and this one takes its place, with the files as they are: that is how one changes a promise, at any time until it is closed. `will_be_true` is then the whole promise as it should be now |
@@ -57,17 +59,21 @@ Every request carries the header `X-Door: 1`. A refusal has a status of 400 or m
 - **promise**: `from`, `to`, `will_be_true`, `rests_on: [{resource, how_much}]`, and in `worked_out`:
   - `standing`: `asked`, `agreed`, `handed over` or `closed`; `closed_as`: `done`, `failed`, `let go`, `answered with no` or `replaced by another promise`
   - `turn`: `from` (the canopy), `to` (the asker) or null. `waits_for_its_turn`: an earlier promise is still open. `stuck`: why nothing more is started, or null
-  - `answer`: `{answer: yes | part | more | no, words, will_be_true, rests_on, needs}`. `handover`: `{words, checked, made, used}`
+  - `answer`: `{answer: yes | part | more | no, words, will_be_true, rests_on, needs}`. `handover`: `{words, checked, made, used, unseen}`; `unseen`: what the agent hasn't seen since its last change, one sentence each (old ones don't have it)
   - `has_asked`: it has asked its one question; the question and the reply are added to `will_be_true`
   - `failures`: how often in a row the agent failed; after three the promise is `stuck` until somebody says `go on`
-  - `awake`: null, or `{since, to, used}` while an agent is awake for it: `to` is `answer` or `work`, `used` what this run has used so far (an estimate). With `turn: from` and no agent it starts as soon as there is room: at most 8 agents run at the same time, over all canopies
-  - `way`: what happened with it, in order and without the steps: `[{at, what, …}]`; `woke` has `to`, `slept` has `used` (intelligence), `estimate` and `failure`, `answered` has `answer` and `question`, `closed` has `as`. When an agent is stopped by a change or an end, its `slept` comes after `closed`. All `used`, and `used` of `awake`, add up to `used` of Intelligence
-  - `did`: `{resource: {times, last}}`, how often it used a tool or a file that is a resource already, and the last time in words
+  - `awake`: null, or `{run, since, to, used}` while an agent is awake for it: `run` is the number of its entry `woke`, `to` is `answer` or `work`, `used` what this run has used so far (an estimate). With `turn: from` and no agent it starts as soon as there is room: at most 8 agents run at the same time, over all canopies
+  - `way`: what happened with it, in order and without the steps: `[{id, at, what, …}]`; `woke` has `to`, `slept` has `used` (intelligence), `estimate` and `failure`, `answered` has `answer` and `question`, `closed` has `as`. When an agent is stopped by a change or an end, its `slept` comes after `closed`. All `used`, and `used` of `awake`, add up to `used` of Intelligence
+  - `did`: `{resource: {times, last}}`, how often it used a tool or a file that is a resource already, and the last time as a part of a step (see `did` below)
+  - `reminded`: how often the agent was told, for the next handover, what it hasn't seen yet
   - `number`: the how-manieth promise of its canopy it is, replaced ones included
   - `kept`: the files of the accepted version; each opens under `/files/N/kept/<promise>/<file>`
   - `used`: `{resource: amount}`, answering included. `holds`: `{resource: amount}`, what it still has of what it rests on
 - **resource**: `owner`, `what_it_is` (`"Name: more about it"`), `use_counts`, `how_much`, and in `worked_out`: `used`, `held` (open promises rest on it), `free`, `made_by` (the promise that made it), `kept` (the promise with the version accepted last, or null), `file` (true if it can be opened under `/files`), `changed` (true if the file is another one now than that accepted version)
-- **record entry**: `id`, `at` (seconds), `by`, `what`, `promise`, `words`. What happens now is in the newest entry with `what: "step"`
+- **record entry**: `id`, `at` (seconds), `by`, `what`, `promise`, `run`, `words`, `d`. What happens now is in the newest entry with `what: "step"`
+  - `run`: the number of the entry `woke` of the agent that it belongs to, for `woke`, `step`, `reminded`, `slept`, `answered` and `handed over`; else null. So every run of an agent is the entries with its number
+  - `words`: the entry as a sentence. `d`: the same in parts, as it is stored: `woke` has `to` and `limit`, `slept` has `used`, `estimate`, `failure` and `note`, `reminded` has `missing` (sentences as in `unseen`), `answered` and `handed over` have what the promise shows in `answer` and `handover`, `closed` has `as`
+  - a `step` has `did`, in order; empty when the agent only thought: `[{kind, what, web, screens, failed?}]`. `kind`: `reads`, `searches`, `writes`, `changes`, `looks` or `lists` (which files are there). `what`: the file, the address or the words it searched for; empty for `lists`. `web`: it was on the web. `screens`: for a look `["computer"]` or `["phone"]`, empty in old entries. `failed: true`: it went wrong, so a look showed nothing
 
 What the asker can do, by where the promise stands (`end` always works while it is open):
 

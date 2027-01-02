@@ -1,5 +1,6 @@
 """python -m unittest    A stand-in takes the place of the agent, so nothing here costs intelligence."""
 import base64
+import io
 import json
 import random
 import socket
@@ -27,13 +28,17 @@ DONE = {"answer": "hand over", "words": "Here.", "will_be_true": "", "rests_on":
         "made": [{"file": "result.txt", "what_it_is": "the text"}]}
 
 
+def did(kind, what, screen=None, web=False):
+    return {"kind": kind, "what": what, "web": web, "screens": [screen] if screen else []}
+
+
 class StandIn:
     """Says what it was given, one thing a run, then yes and done."""
 
     def __init__(self, *replies, cost=0.1):
         self.replies, self.cost, self.prompts = list(replies), cost, []
 
-    def __call__(self, prompt, to, tools, folder, limit, step, started):
+    def __call__(self, prompt, to, tools, folder, limit, step, started, check):
         self.prompts.append(prompt)
         started(lambda: None)
         reply = self.replies.pop(0) if self.replies else (YES if to == "answer" else DONE)
@@ -41,7 +46,7 @@ class StandIn:
             reply = reply(folder)
         if to == "work":
             (folder / "result.txt").write_text("text")
-        step(["Read: something"], self.cost / 2)
+        step([], self.cost / 2)
         return {"reply": reply, "used": self.cost, "error": None if reply else "broken"}
 
 
@@ -123,12 +128,12 @@ class Life(Case):
         self.assertIn("Half is done.", self.agent.prompts[-1])
 
     def test_the_way_of_a_promise_and_what_it_did(self):
-        c, doing = self.open(ASKS), iter([["Reads https://x.org"], ["Writes result.txt", "Searches the web for tides"], ["Reads result.txt"]])
+        c, done = self.open(ASKS), iter([[did("reads", "https://x.org", web=True)], [did("writes", "result.txt"), did("searches", "tides", web=True)], [did("reads", "result.txt")]])
         stand_in = self.agent
 
         def run(step, to, **more):
             if to == "work":
-                step(next(doing), 0.01)
+                step(next(done), 0.01)
             return stand_in(step=step, to=to, **more)
         c.run = run
         i, _ = self.ask(c)
@@ -142,10 +147,10 @@ class Life(Case):
         now = c.look("Research")["promises"][i]["worked_out"]
         run_ = ["woke", "slept"]
         self.assertEqual([w["what"] for w in now["way"]], ["asked", *run_, "answered", "told", *run_, "answered", *run_, "handed over", "sent back", *run_, "handed over", "sent back", *run_, "handed over", "closed"])
-        self.assertEqual([{k: v for k, v in now["way"][n].items() if k != "at"} for n in (1, 2, 3, -1)],
+        self.assertEqual([{k: v for k, v in now["way"][n].items() if k not in ("id", "at")} for n in (1, 2, 3, -1)],
                          [{"what": "woke", "to": "answer"}, {"what": "slept", "used": 0.1, "estimate": False, "failure": False}, {"what": "answered", "answer": "more", "question": True}, {"what": "closed", "as": "done"}])
         self.assertAlmostEqual(sum(w.get("used", 0) for w in now["way"]), now["used"]["Intelligence"])
-        self.assertEqual(now["did"], {"Web tool": {"times": 2, "last": "Searches the web for tides"}, "File tool": {"times": 2, "last": "Reads result.txt"}, "result.txt": {"times": 2, "last": "Reads result.txt"}})
+        self.assertEqual(now["did"], {"Web tool": {"times": 2, "last": did("searches", "tides", web=True)}, "File tool": {"times": 2, "last": did("reads", "result.txt")}, "result.txt": {"times": 2, "last": did("reads", "result.txt")}})
 
     def test_what_became_of_all_asks(self):
         c = self.open({**YES, "answer": "no"}, YES, DONE, DONE, YES, DONE, {**YES, "answer": "part", "will_be_true": "Half."})
@@ -227,11 +232,11 @@ class Change(Case):
         self.changed(c, i)
 
     def test_while_it_answers_and_while_it_works(self):
-        def run(prompt, to, tools, folder, limit, step, started):
+        def run(prompt, to, tools, folder, limit, step, started, check):
             if to != at or "Before, it was" in prompt:
-                return self.agent(prompt, to, tools, folder, limit, step, started)
+                return self.agent(prompt, to, tools, folder, limit, step, started, check)
             started(stopped.set)
-            step(["Writes half.txt"], 0.25)
+            step([did("writes", "half.txt")], 0.25)
             (folder / "half.txt").write_text("half")
             self.assertTrue(stopped.wait(5))
             return {"reply": None, "used": None, "error": "killed"}
@@ -352,16 +357,135 @@ class Rules(Case):
         asked.assert_not_called()
 
 
-class Agent(unittest.TestCase):
-    def test_every_tool_is_told_in_plain_words(self):
-        self.assertEqual(set(agent.IN_WORDS), {t for tools in agent.TOOLS.values() for t in tools})
-        self.assertEqual(agent.describe({"name": "Write", "input": {"file_path": str(Path("x") / "a {b}.md"), "content": "y"}}, Path("x")), "Writes a {b}.md")
+class Seen(Case):
+    """What has to be seen before it is handed over. Each round is what the agent does until it hands over; the next one follows a reminder."""
+    PAGE = [did("writes", "index.html"), did("looks", "index.html", "computer"), did("looks", "index.html", "phone")]
 
-    def test_the_words_tell_which_resources_were_used(self):
-        for call, asked, used in (("Read", {"file_path": "a.md"}, ["File tool", "a.md"]), ("Write", {"file_path": str(Path("img") / "a.svg")}, ["File tool", "img/a.svg"]), ("Edit", {"file_path": "a.md"}, ["File tool", "a.md"]),
-                                  ("Glob", {"pattern": "*"}, ["File tool"]), ("Grep", {"pattern": "a.md"}, ["File tool"]), ("WebSearch", {"query": "a.md"}, ["Web tool"]), ("WebFetch", {"url": "https://a.md"}, ["Web tool"])):
-            self.assertEqual(agent.uses(agent.describe({"name": call, "input": asked}, Path("x"))), used)
-        self.assertEqual(agent.uses("Thinks"), [])
+    def setUp(self):
+        super().setUp()
+        self.c, self.reminders = self.open(), []
+        found = patch("canopy.browser", lambda: "a browser")
+        found.start()
+        self.addCleanup(found.stop)
+
+    def work(self, made, *rounds, cost=0.1, files={}):
+        rounds, stand_in = iter(rounds), self.agent
+        for i, p in self.c.look("Research")["promises"].items():  # one promise at a time
+            if p["worked_out"]["standing"] == "handed over":
+                self.c.reply("Person", "Research", i, "accept")
+
+        def run(to, folder, step, check, **more):
+            if to == "answer":
+                return stand_in(to=to, folder=folder, step=step, check=check, **more)
+            for name in made:
+                (folder / name).write_text(files.get(name, "x"))
+            reply, used, words = {**DONE, "made": [{"file": f, "what_it_is": "a file"} for f in made]}, 0, True
+            while words:
+                step(next(rounds), cost)
+                used += cost
+                words = check(reply, used)
+                self.reminders += [words] if words else []
+            return {"reply": reply, "used": used, "error": None}
+        self.c.run = run
+        i, p = self.ask(self.c, "A page.")
+        self.assertEqual((p["worked_out"]["standing"], p["worked_out"]["failures"], next(rounds, None)), ("handed over", 0, None))
+        return i, p["worked_out"]["handover"]["unseen"]
+
+    def test_a_page_seen_on_both_screens_needs_nothing(self):
+        self.assertEqual(self.work(["index.html", "notes.md"], [*self.PAGE, did("writes", "notes.md")])[1], [])
+        self.assertEqual(self.reminders, [])
+
+    def test_what_is_missing_is_told_in_the_same_run(self):
+        """Only seen on one screen, then changed after the look, then right."""
+        i, unseen = self.work(["index.html"], self.PAGE[:2], [did("looks", "index.html", "phone"), did("changes", "index.html"), did("looks", "index.html", "phone")], [])
+        self.assertEqual(unseen, ["index.html was not seen on a computer after its last change."])
+        i, unseen = self.work(["index.html"], self.PAGE[:2], [did("looks", "index.html", "phone")])
+        self.assertEqual(unseen, [])
+        self.assertIn("index.html was not seen on a phone after its last change.", self.reminders[-1])
+        now = self.c.look("Research")["promises"][i]["worked_out"]
+        self.assertEqual([w["what"] for w in now["way"]], ["asked", "woke", "slept", "answered", "woke", "reminded", "slept", "handed over"])
+        self.assertAlmostEqual(sum(w.get("used", 0) for w in now["way"]), now["used"]["Intelligence"])
+
+    def test_a_changed_style_file_changes_the_page(self):
+        files = ["index.html", "b.html", "css/style.css"]
+        (self.c.files_of(self.c.look("Research")) / "css").mkdir()
+        both = [did("looks", "b.html", "computer"), did("looks", "b.html", "phone")]
+        _, unseen = self.work(files, [*self.PAGE, did("writes", "css/style.css"), *both], [], [])
+        self.assertEqual(unseen, ["index.html was not seen on a computer or a phone after the last change to css/style.css."])
+
+    def test_a_look_without_a_picture_is_none(self):
+        _, unseen = self.work(["index.html"], [*self.PAGE[:2], {**self.PAGE[2], "failed": True}], [], [])
+        self.assertEqual(unseen, ["index.html was not seen on a phone after its last change."])
+
+    def test_a_drawing_needs_one_look(self):
+        drawn = did("writes", "logo.svg")
+        self.assertEqual(self.work(["logo.svg"], [drawn], [did("looks", "logo.svg", "phone")])[1], [])
+        self.assertIn("logo.svg was not seen after its last change.", self.reminders[0])
+        self.assertEqual(self.work(["logo.svg", "index.html"], [drawn, *self.PAGE], files={"index.html": '<img src="logo.svg">'})[1], [])  # seen on its page
+
+    def test_after_two_reminders_it_counts_as_it_is_and_says_so(self):
+        i, unseen = self.work(["index.html"], self.PAGE[:1], [], [])
+        self.assertEqual((len(self.reminders), unseen), (2, ["index.html was not seen on a computer or a phone after its last change."]))
+        told = self.c.files_of(self.c.look("Research")) / "record.txt"
+        self.c.reply("Person", "Research", i, "send back", "More.")
+        self.c.run = self.agent
+        self.settled(self.c)
+        self.assertIn("I read it again. index.html was not seen on a computer", told.read_text(encoding="utf-8"))
+        self.assertEqual(self.c.look("Research")["promises"][i]["worked_out"]["reminded"], 0)  # the next handover can be reminded again
+
+    def test_without_a_browser_or_the_money_nobody_is_reminded(self):
+        with patch("canopy.browser", side_effect=RuntimeError("none")):
+            self.assertEqual(len(self.work(["index.html"], self.PAGE[:2])[1]), 1)
+        self.assertEqual(len(self.work(["index.html"], self.PAGE[:2], cost=0.99)[1]), 1)
+        self.assertEqual(self.reminders, [])
+
+    def test_what_was_accepted_and_is_unchanged_needs_no_look(self):
+        self.work(["index.html"], self.PAGE[:1], [], [])
+        _, unseen = self.work(["index.html", "b.html"], [did("writes", "b.html"), did("looks", "b.html", "phone"), did("looks", "b.html", "computer")])
+        self.assertEqual(unseen, [])
+        _, unseen = self.work(["index.html", "b.html"], [did("changes", "b.html")], [did("looks", "b.html", "phone")], [did("looks", "b.html", "computer")])
+        self.assertEqual((unseen, len(self.reminders)), ([], 4))
+
+
+class Agent(unittest.TestCase):
+    def test_every_call_is_told_in_parts_and_in_words(self):
+        folder = Path("x").resolve()
+        for call, asked, words, used in (
+                ("Read", {"file_path": "a.md"}, "Reads a.md", ["File tool", "a.md"]), ("Write", {"file_path": str(folder / "img" / "a {b}.svg")}, "Writes img/a {b}.svg", ["File tool", "img/a {b}.svg"]),
+                ("Edit", {"file_path": "./a.md"}, "Changes a.md", ["File tool", "a.md"]), ("Glob", {"pattern": "*"}, "Looks which files are there", ["File tool"]),
+                ("Grep", {"pattern": "a.md"}, "Searches its files for a.md", ["File tool"]), ("WebSearch", {"query": "a.md"}, "Searches the web for a.md", ["Web tool"]),
+                ("WebFetch", {"url": "https://a.md"}, "Reads https://a.md", ["Web tool"]), (agent.LOOK, {"file_path": "a.html", "screen": "phone"}, "Looks at a.html on a phone", ["File tool", "a.html"])):
+            part = agent.describe({"name": call, "input": asked}, folder)
+            self.assertEqual((agent.in_words(part), agent.uses(part)), (words, used))
+            self.assertEqual(agent.in_parts(words.removesuffix(" on a phone")), {**part, "screens": []})  # so old entries read
+        self.assertEqual(set(agent.KINDS), {t for tools in agent.TOOLS.values() for t in tools})
+        self.assertIsNone(agent.in_parts("Thinks"))
+
+    def listen(self, *lines, check=lambda reply, used: None):
+        class Process:
+            stdin, stdout, wait = io.StringIO(), map(json.dumps, lines), lambda self: 0
+        steps, process = [], Process()
+        process.stdin.close = lambda: None
+        done = agent.listen(process, "Work.", Path("x"), lambda did, used: steps.append((did, used)), check)
+        return done, steps, [json.loads(line)["message"]["content"] for line in process.stdin.getvalue().splitlines()]
+
+    def test_a_reminder_goes_into_the_same_run(self):
+        def call(screen, wrong=False):
+            return ({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": screen, "name": agent.LOOK, "input": {"file_path": "a.html", "screen": screen}}]}},
+                    {"type": "stream_event", "event": {"type": "message_delta", "usage": {"output_tokens": 1000}}},
+                    {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": screen, "is_error": wrong}]}})
+        def end(reply, used, **more):
+            return {"type": "result", "subtype": "success", "is_error": False, "structured_output": reply, "total_cost_usd": used, **more}
+        remind = lambda reply, used: "Look again." if used < 0.15 else None
+        done, steps, said = self.listen(*call("phone", True), end("first", 0.1), *call("computer"), end("second", 0.2), check=remind)
+        self.assertEqual(done, {"reply": "second", "used": 0.2, "error": None})
+        self.assertEqual(steps, [([{**did("looks", "a.html", "phone"), "failed": True}], 0.01), ([did("looks", "a.html", "computer")], 0.01)])
+        self.assertEqual(said, ["Work.", "Look again."])
+        # what was handed over before the reminder isn't lost
+        done, *_ = self.listen(end("first", 0.1), end(None, 0.3, subtype="error_max_budget_usd", is_error=True), check=remind)
+        self.assertEqual(done, {"reply": "first", "used": 0.3, "error": "Its limit was reached.", "limit": True})
+        done, steps, _ = self.listen(end("first", 0.1), *call("phone")[:2], check=remind)
+        self.assertEqual((done["reply"], done["used"], len(steps)), ("first", None, 1))
 
 
 class Look(unittest.TestCase):
@@ -458,7 +582,7 @@ class Record(Case):
         c = self.open(start=5)
         i = c.add("Research", "Person", "asked", will_be_true="Write.", replaces=None)  # the program died in the first run
         c.add("Research", "Research", "woke", promise=i, to="answer", limit=5)
-        c.add("Research", "Research", "step", promise=i, doing=[], used=0.25)
+        c.add("Research", "Research", "step", promise=i, did=[], used=0.25)
         c.db.close()
         c = self.open(start=None)
         c.wake_after_a_stop()
@@ -600,9 +724,9 @@ class Record(Case):
         says = {"answer": [YES, YES, YES, None, {**YES, "answer": "part", "will_be_true": "Less."}, more, {**YES, "answer": "no"}],
                 "work": [DONE, DONE, DONE, None, {**DONE, "answer": "more", "needs": more["needs"]}, {**DONE, "answer": "no"}]}
 
-        def run(prompt, to, tools, folder, limit, step, started):
+        def run(prompt, to, tools, folder, limit, step, started, check):
             started(lambda: None)
-            step(["Reads something"], 0.01)
+            step([did("reads", "something")], 0.01)
             (folder / "result.txt").write_text("text")
             return {"reply": dice.choice(says[to]), "used": 0.02, "error": None}
 
@@ -726,6 +850,23 @@ class Door(Case):
         everything = self.get(c, "/canopy?name=Research&most=100")
         self.assertEqual((len(everything["canopy"]["promises"]), len(everything["record"]), everything["more"]),
                          (10, len(c.rows("Research")), {"promises": False, "resources": False, "record": False}))
+
+
+    def test_the_record_comes_in_parts_by_run(self):
+        c = self.open()
+        i, _ = self.ask(c)
+        c.add("Research", "Person", "sent back", promise=i, words="More.")  # old entries: what was done is told in words, and the program was stopped
+        woke = c.add("Research", "Research", "woke", promise=i, to="work", limit=1)
+        c.add("Research", "Research", "step", promise=i, doing=["Reads https://x.org", "Looks at a.html", "Writes img\\a.svg"], used=0.2)
+        self.assertEqual(self.get(c, "/canopy?name=Research")["canopy"]["promises"][str(i)]["worked_out"]["awake"]["run"], woke)
+        c.add("Research", "Research", "slept", promise=i, used=None, failure=False, note="")
+        record = self.get(c, "/canopy?name=Research&most=1")["record"]  # the present promise is there in full
+        first = next(e["id"] for e in record if e["what"] == "woke")
+        self.assertEqual([(e["what"], e["run"]) for e in record], [
+            ("asked", None), ("woke", first), ("step", first), ("slept", first), ("answered", first), ("woke", first + 4), ("step", first + 4), ("slept", first + 4), ("handed over", first + 4),
+            ("sent back", None), ("woke", woke), ("step", woke), ("slept", woke)])
+        self.assertEqual(record[-2]["d"]["did"], [did("reads", "https://x.org", web=True), did("looks", "a.html"), did("writes", "img/a.svg")])
+        self.assertEqual((record[-2]["words"], record[-1]["d"]["used"], record[-1]["d"]["estimate"]), ("Reads https://x.org; Looks at a.html; Writes img/a.svg", 0.2, True))
 
 
 class Long(Case):
