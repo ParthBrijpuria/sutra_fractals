@@ -540,7 +540,7 @@ function list(rows, more, has) {
   const box = $("#list div"), now = JSON.stringify([rows, more, has, name]), held = box.contains(document.activeElement) ? document.activeElement.textContent : null
   if (list.now === now) return
   list.now = now; $("#find").hidden = !has && !more && rows.length < 9
-  box.replaceChildren(...[["waits", "Wait for you"], ["works", "At work"], ["sleeps", "Asleep"]].flatMap(([state, title]) => {
+  box.replaceChildren(...[["waits", "Wait for you"], ["works", "At work"], ["sleeps", "Ready"]].flatMap(([state, title]) => {
     const some = rows.filter(r => r.state === state)
     return some.length ? [h("h2." + state, {}, title), h("ul", {}, some.map(r => h("li", {}, h("button." + state, { type: "button", title: r.name, "aria-current": r.name === name && "true", onclick: () => r.name !== name && choose(r.name) }, h("span", {}, r.name)))))] : []
   }), more ? h("button", { type: "button", onclick: () => { most += 50; lookAtAll().catch(() => {}) } }, "Show more") : "", rows.length || !has ? "" : h("p.dim", {}, "No canopy has this in its name."))
