@@ -95,7 +95,8 @@ class Door(BaseHTTPRequestHandler):
             more = {"promises": bool(over), "resources": bool(made), "record": not since and len(rows) > most * 10}
             left_out = {*over}, {*made}
             rows = rows[1 if more["record"] else 0:]
-            if more["record"]:  # the present work is always there in full
+            if more["record"]:  # no run of an agent is cut, and the present work is always there in full
+                rows = self.canopies.rows(name, min(entry(canopy, *r)["run"] or r[0] for r in rows) - 1)
                 now = {i for i, p in canopy["promises"].items() if p["worked_out"]["standing"] != "closed"} or {*[*canopy["promises"]][-1:]}
                 rows = [r for r in self.canopies.rows(name, min(now, default=last) - 1) if r[0] < rows[0][0] and (r[0] in now or r[4].get("promise") in now)] + rows
             data = json.dumps({

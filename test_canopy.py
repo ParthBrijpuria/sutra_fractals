@@ -868,6 +868,25 @@ class Door(Case):
         self.assertEqual(record[-2]["d"]["did"], [did("reads", "https://x.org", web=True), did("looks", "a.html"), did("writes", "img/a.svg")])
         self.assertEqual((record[-2]["words"], record[-1]["d"]["used"], record[-1]["d"]["estimate"]), ("Reads https://x.org; Looks at a.html; Writes img/a.svg", 0.2, True))
 
+    def test_no_run_is_cut_in_the_record(self):
+        c = self.open(YES)
+        i = c.ask("Person", "Research", "A long work.")
+        self.settled(c)
+        c.reply("Person", "Research", i, "send back", "More.")
+        self.settled(c)
+        c.add("Research", "Person", "sent back", promise=i, words="More.")
+        woke = c.add("Research", "Research", "woke", promise=i, to="work", limit=1)
+        for n in range(20):
+            if n == 14:  # with most=1, the latest ten begin here
+                c.add("Research", "Person", "given", what_it_is="Tea", use_counts="copied", how_much=None)
+            c.add("Research", "Research", "step", promise=i, did=[did("changes", "a.html")], used=0.01)
+        c.add("Research", "Research", "slept", promise=i, used=0.2, failure=False, note="")
+        c.add("Research", "Person", "closed", promise=i, **{"as": "let go"})
+        last = c.add("Research", "Person", "asked", will_be_true="Next.", replaces=None)
+        got = self.get(c, "/canopy?name=Research&most=1")
+        self.assertEqual([e["id"] for e in got["record"]], list(range(woke, last + 1)))
+        self.assertTrue(got["more"]["record"])
+
 
 class Long(Case):
     def test_the_agent_reads_as_much_for_the_300th_promise(self):
